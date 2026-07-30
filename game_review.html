@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Game Review</title>
+<style>
+  :root {
+    --bg: #262421;
+    --panel: #302e2b;
+    --panel-light: #3c3a36;
+    --text: #e8e6e3;
+    --muted: #9b9895;
+    --accent: #81b64c;
+    --light-sq: #f0d9b5;
+    --dark-sq: #b58863;
+    --lastmove: rgba(255, 255, 0, 0.35);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+    display: flex;
+    justify-content: center;
+    padding: 24px;
+  }
+  .app {
+    display: flex;
+    gap: 20px;
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .board-wrap {
+    display: flex;
+    gap: 8px;
+  }
+  .eval-bar {
+    width: 22px;
+    height: 512px;
+    background: #1a1a1a;
+    border-radius: 3px;
+    position: relative;
+    overflow: hidden;
+    border: 1px solid #000;
+  }
+  .eval-fill {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    background: #f5f5f5;
+    transition: height 0.2s ease;
+  }
+  .eval-label {
+    position: absolute;
+    bottom: 2px;
+    left: 0;
+    width: 100%;
+    text-align: center;
+    font-size: 10px;
+    font-weight: 700;
+    color: #333;
+    z-index: 2;
+  }
+  .board {
+    display: grid;
+    grid-template-columns: repeat(8, 64px);
+    grid-template-rows: repeat(8, 64px);
+    width: 512px;
+    height: 512px;
+    border: 2px solid #1a1a1a;
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .sq {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .sq.light { background: var(--light-sq); }
+  .sq.dark { background: var(--dark-sq); }
+  .sq.lastmove::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--lastmove);
+  }
+  .piece {
+    font-size: 46px;
+    line-height: 1;
+    z-index: 1;
+    user-select: none;
+  }
+  .white-piece { color: #fbfbfb; text-shadow: 0 0 1px #000, 0 0 2px #000; }
+  .black-piece { color: #1a1a1a; text-shadow: 0 0 1px #999; }
+  .coord {
+    position: absolute;
+    font-size: 10px;
+    font-weight: 700;
+    color: rgba(0,0,0,0.35);
+    z-index: 1;
+  }
+  .rank-label { top: 2px; left: 3px; }
+  .file-label { bottom: 2px; right: 3px; }
+  .move-badge {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: 800;
+    color: #111;
+    border: 2px solid #1e1e1e;
+    z-index: 3;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.6);
+  }
+
+  .side-panel {
+    width: 320px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .header-info {
+    background: var(--panel);
+    border-radius: 6px;
+    padding: 10px 14px;
+    font-size: 14px;
+  }
+  .header-info .vs { color: var(--muted); }
+  .caption {
+    background: var(--panel);
+    border-radius: 6px;
+    padding: 12px 14px;
+    min-height: 50px;
+    font-size: 15px;
+  }
+  .caption .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #111;
+    margin-left: 6px;
+  }
+  .caption .alt {
+    margin-top: 6px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .controls {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+  }
+  .controls button {
+    flex: 1;
+    background: var(--panel-light);
+    color: var(--text);
+    border: none;
+    border-radius: 6px;
+    padding: 10px 0;
+    font-size: 16px;
+    cursor: pointer;
+  }
+  .controls button:hover { background: var(--accent); color: #111; }
+  .movelist {
+    background: var(--panel);
+    border-radius: 6px;
+    padding: 8px;
+    height: 260px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .movepair {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 4px;
+    border-radius: 4px;
+  }
+  .movenum { color: var(--muted); font-size: 13px; width: 26px; }
+  .movesan {
+    cursor: pointer;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 14px;
+  }
+  .movesan:hover { background: var(--panel-light); }
+  .movesan.active { background: var(--accent); color: #111; font-weight: 700; }
+  .summary {
+    display: flex;
+    gap: 10px;
+  }
+  .summary-card {
+    flex: 1;
+    background: var(--panel);
+    border-radius: 6px;
+    padding: 10px 12px;
+  }
+  .summary-card h3 { margin: 0 0 6px; font-size: 14px; }
+  .summary-card .accuracy { font-size: 20px; font-weight: 700; color: var(--accent); }
+  .summary-card .acpl { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .count-row { display: flex; justify-content: space-between; font-size: 12px; padding: 1px 0; }
+</style>
+</head>
+<body>
+
+<div class="app">
+  <div class="board-wrap">
+    <div class="eval-bar">
+      <div class="eval-fill" id="evalFill"></div>
+      <div class="eval-label" id="evalLabel">0.0</div>
+    </div>
+    <div class="board" id="board"></div>
+  </div>
+
+  <div class="side-panel">
+    <div class="header-info" id="headerInfo"></div>
+    <div class="caption" id="caption"></div>
+    <div class="controls">
+      <button id="btnFirst" title="First (Home)">&#171;</button>
+      <button id="btnPrev" title="Previous (&larr;)">&#8249;</button>
+      <button id="btnNext" title="Next (&rarr;)">&#8250;</button>
+      <button id="btnLast" title="Last (End)">&#187;</button>
+    </div>
+    <div class="movelist" id="moveList"></div>
+    <div class="summary" id="summary"></div>
+  </div>
+</div>
+
+<script>
+const DATA = {"white": "Witch_Kyal", "black": "Danush125", "result": "0-1", "event": "Live Chess", "date": "2026.07.30", "positions": [{"ply": 0, "move_number": 0, "color": null, "san": null, "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "from_sq": null, "to_sq": null, "cp": 49, "display": "+0.49", "cp_loss": 0, "label": null, "best_alt": null}, {"ply": 1, "move_number": 1, "color": "White", "san": "e4", "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1", "from_sq": "e2", "to_sq": "e4", "cp": 46, "display": "+0.46", "cp_loss": 3, "label": "Best", "best_alt": null}, {"ply": 2, "move_number": 1, "color": "Black", "san": "e5", "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2", "from_sq": "e7", "to_sq": "e5", "cp": 45, "display": "+0.45", "cp_loss": 0, "label": "Best", "best_alt": "c5"}, {"ply": 3, "move_number": 2, "color": "White", "san": "Qf3", "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/5Q2/PPPP1PPP/RNB1KBNR b KQkq - 1 2", "from_sq": "d1", "to_sq": "f3", "cp": -28, "display": "-0.28", "cp_loss": 73, "label": "Inaccuracy", "best_alt": "Nf3"}, {"ply": 4, "move_number": 2, "color": "Black", "san": "Nc6", "fen": "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5Q2/PPPP1PPP/RNB1KBNR w KQkq - 2 3", "from_sq": "b8", "to_sq": "c6", "cp": -20, "display": "-0.20", "cp_loss": 8, "label": "Best", "best_alt": "Nf6"}, {"ply": 5, "move_number": 3, "color": "White", "san": "Bc4", "fen": "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR b KQkq - 3 3", "from_sq": "f1", "to_sq": "c4", "cp": -14, "display": "-0.14", "cp_loss": 0, "label": "Best", "best_alt": null}, {"ply": 6, "move_number": 3, "color": "Black", "san": "Nf6", "fen": "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 4 4", "from_sq": "g8", "to_sq": "f6", "cp": -8, "display": "-0.08", "cp_loss": 6, "label": "Best", "best_alt": "Qf6"}, {"ply": 7, "move_number": 4, "color": "White", "san": "Nh3", "fen": "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5Q1N/PPPP1PPP/RNB1K2R b KQkq - 5 4", "from_sq": "g1", "to_sq": "h3", "cp": -249, "display": "-2.49", "cp_loss": 241, "label": "Blunder", "best_alt": "Ne2"}, {"ply": 8, "move_number": 4, "color": "Black", "san": "Nd4", "fen": "r1bqkb1r/pppp1ppp/5n2/4p3/2BnP3/5Q1N/PPPP1PPP/RNB1K2R w KQkq - 6 5", "from_sq": "c6", "to_sq": "d4", "cp": -249, "display": "-2.49", "cp_loss": 0, "label": "Best", "best_alt": null}, {"ply": 9, "move_number": 5, "color": "White", "san": "Qd3", "fen": "r1bqkb1r/pppp1ppp/5n2/4p3/2BnP3/3Q3N/PPPP1PPP/RNB1K2R b KQkq - 7 5", "from_sq": "f3", "to_sq": "d3", "cp": -364, "display": "-3.64", "cp_loss": 115, "label": "Mistake", "best_alt": "Qd1"}, {"ply": 10, "move_number": 5, "color": "Black", "san": "h6", "fen": "r1bqkb1r/pppp1pp1/5n1p/4p3/2BnP3/3Q3N/PPPP1PPP/RNB1K2R w KQkq - 0 6", "from_sq": "h7", "to_sq": "h6", "cp": -139, "display": "-1.39", "cp_loss": 225, "label": "Blunder", "best_alt": "d5"}, {"ply": 11, "move_number": 6, "color": "White", "san": "Nc3", "fen": "r1bqkb1r/pppp1pp1/5n1p/4p3/2BnP3/2NQ3N/PPPP1PPP/R1B1K2R b KQkq - 1 6", "from_sq": "b1", "to_sq": "c3", "cp": -185, "display": "-1.85", "cp_loss": 46, "label": "Good", "best_alt": "c3"}, {"ply": 12, "move_number": 6, "color": "Black", "san": "Ng4", "fen": "r1bqkb1r/pppp1pp1/7p/4p3/2BnP1n1/2NQ3N/PPPP1PPP/R1B1K2R w KQkq - 2 7", "from_sq": "f6", "to_sq": "g4", "cp": 2, "display": "+0.02", "cp_loss": 187, "label": "Mistake", "best_alt": "c6"}, {"ply": 13, "move_number": 7, "color": "White", "san": "f3", "fen": "r1bqkb1r/pppp1pp1/7p/4p3/2BnP1n1/2NQ1P1N/PPPP2PP/R1B1K2R b KQkq - 0 7", "from_sq": "f2", "to_sq": "f3", "cp": -122, "display": "-1.22", "cp_loss": 124, "label": "Mistake", "best_alt": "Ne2"}, {"ply": 14, "move_number": 7, "color": "Black", "san": "Nf6", "fen": "r1bqkb1r/pppp1pp1/5n1p/4p3/2BnP3/2NQ1P1N/PPPP2PP/R1B1K2R w KQkq - 1 8", "from_sq": "g4", "to_sq": "f6", "cp": -122, "display": "-1.22", "cp_loss": 0, "label": "Best", "best_alt": null}, {"ply": 15, "move_number": 8, "color": "White", "san": "Nd5", "fen": "r1bqkb1r/pppp1pp1/5n1p/3Np3/2BnP3/3Q1P1N/PPPP2PP/R1B1K2R b KQkq - 2 8", "from_sq": "c3", "to_sq": "d5", "cp": -121, "display": "-1.21", "cp_loss": 0, "label": "Best", "best_alt": "Nf2"}, {"ply": 16, "move_number": 8, "color": "Black", "san": "c6", "fen": "r1bqkb1r/pp1p1pp1/2p2n1p/3Np3/2BnP3/3Q1P1N/PPPP2PP/R1B1K2R w KQkq - 0 9", "from_sq": "c7", "to_sq": "c6", "cp": -115, "display": "-1.15", "cp_loss": 6, "label": "Best", "best_alt": null}, {"ply": 17, "move_number": 9, "color": "White", "san": "Nxf6+", "fen": "r1bqkb1r/pp1p1pp1/2p2N1p/4p3/2BnP3/3Q1P1N/PPPP2PP/R1B1K2R b KQkq - 0 9", "from_sq": "d5", "to_sq": "f6", "cp": -110, "display": "-1.10", "cp_loss": 0, "label": "Best", "best_alt": null}, {"ply": 18, "move_number": 9, "color": "Black", "san": "Qxf6", "fen": "r1b1kb1r/pp1p1pp1/2p2q1p/4p3/2BnP3/3Q1P1N/PPPP2PP/R1B1K2R w KQkq - 0 10", "from_sq": "d8", "to_sq": "f6", "cp": -104, "display": "-1.04", "cp_loss": 6, "label": "Best", "best_alt": null}, {"ply": 19, "move_number": 10, "color": "White", "san": "O-O", "fen": "r1b1kb1r/pp1p1pp1/2p2q1p/4p3/2BnP3/3Q1P1N/PPPP2PP/R1B2RK1 b kq - 1 10", "from_sq": "e1", "to_sq": "g1", "cp": -194, "display": "-1.94", "cp_loss": 90, "label": "Inaccuracy", "best_alt": "Nf2"}, {"ply": 20, "move_number": 10, "color": "Black", "san": "d5", "fen": "r1b1kb1r/pp3pp1/2p2q1p/3pp3/2BnP3/3Q1P1N/PPPP2PP/R1B2RK1 w kq - 0 11", "from_sq": "d7", "to_sq": "d5", "cp": -219, "display": "-2.19", "cp_loss": 0, "label": "Best", "best_alt": null}, {"ply": 21, "move_number": 11, "color": "White", "san": "Bb3", "fen": "r1b1kb1r/pp3pp1/2p2q1p/3pp3/3nP3/1B1Q1P1N/PPPP2PP/R1B2RK1 b kq - 1 11", "from_sq": "c4", "to_sq": "b3", "cp": -226, "display": "-2.26", "cp_loss": 7, "label": "Best", "best_alt": null}, {"ply": 22, "move_number": 11, "color": "Black", "san": "Qg6", "fen": "r1b1kb1r/pp3pp1/2p3qp/3pp3/3nP3/1B1Q1P1N/PPPP2PP/R1B2RK1 w kq - 2 12", "from_sq": "f6", "to_sq": "g6", "cp": -108, "display": "-1.08", "cp_loss": 118, "label": "Mistake", "best_alt": "Bxh3"}, {"ply": 23, "move_number": 12, "color": "White", "san": "Qe3", "fen": "r1b1kb1r/pp3pp1/2p3qp/3pp3/3nP3/1B2QP1N/PPPP2PP/R1B2RK1 b kq - 3 12", "from_sq": "d3", "to_sq": "e3", "cp": -607, "display": "-6.07", "cp_loss": 499, "label": "Blunder", "best_alt": "Nf2"}, {"ply": 24, "move_number": 12, "color": "Black", "san": "Bxh3", "fen": "r3kb1r/pp3pp1/2p3qp/3pp3/3nP3/1B2QP1b/PPPP2PP/R1B2RK1 w kq - 0 13", "from_sq": "c8", "to_sq": "h3", "cp": -646, "display": "-6.46", "cp_loss": 0, "label": "Best", "best_alt": null}, {"ply": 25, "move_number": 13, "color": "White", "san": "Qe2", "fen": "r3kb1r/pp3pp1/2p3qp/3pp3/3nP3/1B3P1b/PPPPQ1PP/R1B2RK1 b kq - 1 13", "from_sq": "e3", "to_sq": "e2", "cp": -99995, "display": "Mate in -5", "cp_loss": 99349, "label": "Blunder", "best_alt": "Rf2"}, {"ply": 26, "move_number": 13, "color": "Black", "san": "Nxe2+", "fen": "r3kb1r/pp3pp1/2p3qp/3pp3/4P3/1B3P1b/PPPPn1PP/R1B2RK1 w kq - 0 14", "from_sq": "d4", "to_sq": "e2", "cp": -99997, "display": "Mate in -3", "cp_loss": 0, "label": "Best", "best_alt": null}, {"ply": 27, "move_number": 14, "color": "White", "san": "Kh1", "fen": "r3kb1r/pp3pp1/2p3qp/3pp3/4P3/1B3P1b/PPPPn1PP/R1B2R1K b kq - 1 14", "from_sq": "g1", "to_sq": "h1", "cp": -99999, "display": "Mate in -1", "cp_loss": 2, "label": "Best", "best_alt": "Kf2"}, {"ply": 28, "move_number": 14, "color": "Black", "san": "Qxg2#", "fen": "r3kb1r/pp3pp1/2p4p/3pp3/4P3/1B3P1b/PPPPn1qP/R1B2R1K w kq - 0 15", "from_sq": "g6", "to_sq": "g2", "cp": -100000, "display": "Mate in 0", "cp_loss": 0, "label": "Best", "best_alt": null}], "summary": {"White": {"accuracy": 0.0, "acpl": 7182.1, "counts": {"Best": 6, "Inaccuracy": 2, "Blunder": 3, "Mistake": 2, "Good": 1}}, "Black": {"accuracy": 15.1, "acpl": 39.7, "counts": {"Best": 11, "Blunder": 1, "Mistake": 2}}}, "colors": {"Best": "#6f9a3d", "Excellent": "#4f9a94", "Good": "#6ba5c9", "Inaccuracy": "#e0c04a", "Mistake": "#e0912f", "Blunder": "#d64545"}};
+const positions = DATA.positions;
+const FILES = ['a','b','c','d','e','f','g','h'];
+const PIECES = { p: '♟', r: '♜', n: '♞', b: '♝', q: '♛', k: '♚' };
+const LABEL_SYMBOLS = {
+  'Best': '✓',
+  'Excellent': '✓',
+  'Good': '✓',
+  'Inaccuracy': '?!',
+  'Mistake': '?',
+  'Blunder': '??'
+};
+
+let idx = 0;
+
+function fenToBoard(fen) {
+  const rows = fen.split(' ')[0].split('/');
+  const board = [];
+  for (const row of rows) {
+    const cells = [];
+    for (const ch of row) {
+      if (/\d/.test(ch)) {
+        for (let i = 0; i < parseInt(ch, 10); i++) cells.push(null);
+      } else {
+        cells.push(ch);
+      }
+    }
+    board.push(cells);
+  }
+  return board;
+}
+
+function squareToRC(sq) {
+  const file = FILES.indexOf(sq[0]);
+  const rank = parseInt(sq[1], 10);
+  return [8 - rank, file];
+}
+
+function renderBoard(pos) {
+  const board = fenToBoard(pos.fen);
+  const boardEl = document.getElementById('board');
+  boardEl.innerHTML = '';
+  const lastFromRC = pos.from_sq ? squareToRC(pos.from_sq) : null;
+  const lastToRC = pos.to_sq ? squareToRC(pos.to_sq) : null;
+
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const sq = document.createElement('div');
+      const isLight = (r + c) % 2 === 0;
+      sq.className = 'sq ' + (isLight ? 'light' : 'dark');
+      if ((lastFromRC && r === lastFromRC[0] && c === lastFromRC[1]) ||
+          (lastToRC && r === lastToRC[0] && c === lastToRC[1])) {
+        sq.classList.add('lastmove');
+      }
+      const piece = board[r][c];
+      if (piece) {
+        const span = document.createElement('span');
+        span.className = 'piece ' + (piece === piece.toUpperCase() ? 'white-piece' : 'black-piece');
+        span.textContent = PIECES[piece.toLowerCase()];
+        sq.appendChild(span);
+      }
+      if (lastToRC && r === lastToRC[0] && c === lastToRC[1] && pos.label) {
+        const badge = document.createElement('span');
+        badge.className = 'move-badge';
+        badge.style.background = DATA.colors[pos.label] || '#888';
+        badge.textContent = LABEL_SYMBOLS[pos.label] || '';
+        badge.title = pos.label;
+        sq.appendChild(badge);
+      }
+      if (c === 0) {
+        const lbl = document.createElement('span');
+        lbl.className = 'coord rank-label';
+        lbl.textContent = 8 - r;
+        sq.appendChild(lbl);
+      }
+      if (r === 7) {
+        const lbl = document.createElement('span');
+        lbl.className = 'coord file-label';
+        lbl.textContent = FILES[c];
+        sq.appendChild(lbl);
+      }
+      boardEl.appendChild(sq);
+    }
+  }
+}
+
+function renderEval(pos) {
+  const pct = 50 + 50 * Math.tanh(pos.cp / 350);
+  const whitePct = Math.max(2, Math.min(98, pct));
+  document.getElementById('evalFill').style.height = whitePct + '%';
+  document.getElementById('evalLabel').textContent = pos.display;
+}
+
+function renderCaption(pos) {
+  const cap = document.getElementById('caption');
+  if (pos.ply === 0) {
+    cap.innerHTML = '<strong>Starting position</strong>';
+    return;
+  }
+  const dot = pos.color === 'White' ? (pos.move_number + '.') : (pos.move_number + '...');
+  let html = '<strong>' + dot + ' ' + pos.san + '</strong>';
+  if (pos.label) {
+    const color = DATA.colors[pos.label] || '#888';
+    html += '<span class="badge" style="background:' + color + '">' + pos.label + '</span>';
+  }
+  if (pos.best_alt) {
+    html += '<div class="alt">Best was ' + pos.best_alt + '</div>';
+  }
+  cap.innerHTML = html;
+}
+
+function highlightMove() {
+  const prevActive = document.querySelector('.movesan.active');
+  if (prevActive) prevActive.classList.remove('active');
+  const el = document.querySelector('.movesan[data-idx="' + idx + '"]');
+  if (el) {
+    el.classList.add('active');
+    el.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function update() {
+  const pos = positions[idx];
+  renderBoard(pos);
+  renderEval(pos);
+  renderCaption(pos);
+  highlightMove();
+}
+
+function goTo(i) {
+  idx = Math.max(0, Math.min(positions.length - 1, i));
+  update();
+}
+
+function buildMoveList() {
+  const el = document.getElementById('moveList');
+  el.innerHTML = '';
+  let row = null;
+  for (let i = 1; i < positions.length; i++) {
+    const p = positions[i];
+    if (p.color === 'White' || !row) {
+      row = document.createElement('div');
+      row.className = 'movepair';
+      const num = document.createElement('span');
+      num.className = 'movenum';
+      num.textContent = p.move_number + '.';
+      row.appendChild(num);
+      el.appendChild(row);
+    }
+    const span = document.createElement('span');
+    span.className = 'movesan';
+    span.dataset.idx = i;
+    span.textContent = p.san;
+    if (p.label && p.label !== 'Best') {
+      span.style.color = DATA.colors[p.label];
+    }
+    span.title = p.label || '';
+    span.onclick = () => goTo(i);
+    row.appendChild(span);
+  }
+}
+
+function buildSummary() {
+  const el = document.getElementById('summary');
+  el.innerHTML = '';
+  ['White', 'Black'].forEach((color) => {
+    const s = DATA.summary[color];
+    if (!s) return;
+    const card = document.createElement('div');
+    card.className = 'summary-card';
+    let counts = '';
+    for (const label in s.counts) {
+      counts += '<div class="count-row"><span style="color:' + (DATA.colors[label] || '#ccc') + '">' +
+        label + '</span><span>' + s.counts[label] + '</span></div>';
+    }
+    card.innerHTML = '<h3>' + color + '</h3><div class="accuracy">' + s.accuracy +
+      '% accuracy</div><div class="acpl">ACPL ' + s.acpl + '</div>' + counts;
+    el.appendChild(card);
+  });
+}
+
+function buildHeader() {
+  const el = document.getElementById('headerInfo');
+  el.innerHTML = '<strong>' + DATA.white + '</strong> <span class="vs">vs</span> <strong>' +
+    DATA.black + '</strong><br><span class="vs">' + (DATA.event || '') + ' ' +
+    (DATA.date || '') + ' &middot; ' + DATA.result + '</span>';
+}
+
+document.getElementById('btnFirst').onclick = () => goTo(0);
+document.getElementById('btnPrev').onclick = () => goTo(idx - 1);
+document.getElementById('btnNext').onclick = () => goTo(idx + 1);
+document.getElementById('btnLast').onclick = () => goTo(positions.length - 1);
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowLeft') goTo(idx - 1);
+  if (e.key === 'ArrowRight') goTo(idx + 1);
+  if (e.key === 'Home') goTo(0);
+  if (e.key === 'End') goTo(positions.length - 1);
+});
+
+buildHeader();
+buildMoveList();
+buildSummary();
+update();
+</script>
+</body>
+</html>

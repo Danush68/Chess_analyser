@@ -1,0 +1,18 @@
+[Event "Live Chess"]
+[Site "Chess.com"]
+[Date "2026.07.30"]
+[Round "?"]
+[White "Witch_Kyal"]
+[Black "Danush125"]
+[Result "0-1"]
+[TimeControl "600"]
+[WhiteElo "430"]
+[BlackElo "551"]
+[Termination "Danush125 won by checkmate"]
+[ECO "C20"]
+[EndTime "15:41:40 GMT+0000"]
+[Link "https://www.chess.com/game/live/172294952570?username=danush125&move=0"]
+
+1. e4 e5 2. Qf3 Nc6 3. Bc4 Nf6 4. Nh3 Nd4 5. Qd3 h6 6. Nc3 Ng4 7. f3 Nf6 8. Nd5
+c6 9. Nxf6+ Qxf6 10. O-O d5 11. Bb3 Qg6 12. Qe3 Bxh3 13. Qe2 Nxe2+ 14. Kh1 Qxg2#
+0-1
