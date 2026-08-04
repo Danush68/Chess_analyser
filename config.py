@@ -36,8 +36,23 @@ def save_config(config):
         json.dump(config, f, indent=2)
 
 
+def _bundled_stockfish_path():
+    """If build.bat embedded a stockfish binary into the .exe (via --add-binary),
+    PyInstaller unpacks it at startup to a temp dir pointed to by sys._MEIPASS."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        for name in ("stockfish.exe", "stockfish"):
+            candidate = os.path.join(sys._MEIPASS, name)
+            if os.path.isfile(candidate):
+                return candidate
+    return None
+
+
 def get_stockfish_path():
     """Returns a working Stockfish path, asking (and remembering) if needed."""
+    bundled = _bundled_stockfish_path()
+    if bundled:
+        return bundled
+
     config = load_config()
     path = config.get("stockfish_path")
 

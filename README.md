@@ -82,12 +82,18 @@ Either way, this will:
 You can package this into a single `ChessAnalyser.exe` that runs without Python installed, using [PyInstaller](https://pyinstaller.org/). This has to be built on Windows — PyInstaller doesn't cross-compile, so a `.exe` can't be produced from a non-Windows machine.
 
 1. Make sure `requirements.txt` is installed.
-2. Run `build.bat` (double-click it, or run it from a terminal in this folder).
-3. It installs PyInstaller, builds the exe, and drops it at `dist\ChessAnalyser.exe`.
+2. **(Optional, for a fully standalone exe)** Copy your Stockfish executable into this project folder and rename it to exactly `stockfish.exe`. `build.bat` will detect it and embed it directly into `ChessAnalyser.exe` — no separate download or setup needed on whatever machine runs it afterward.
+3. Run `build.bat` (double-click it, or run it from a terminal in this folder).
+4. It installs PyInstaller, builds the exe, and drops it at `dist\ChessAnalyser.exe`.
 
-Copy `ChessAnalyser.exe` anywhere you like — Desktop, a USB stick, wherever. Double-click it (or run `ChessAnalyser.exe your_username` from a terminal). The first run asks for your Stockfish path once and saves it to a `config.json` it creates next to itself; every run after that just works. `game_review.html` is written to that same folder too.
+Copy `ChessAnalyser.exe` anywhere you like — Desktop, a USB stick, wherever. Double-click it (or run `ChessAnalyser.exe your_username` from a terminal).
 
-If you'd rather not be asked at all, drop a `stockfish.exe` in the same folder as `ChessAnalyser.exe` — it's picked up automatically.
+- If you embedded `stockfish.exe` in step 2, it just works immediately — nothing to configure.
+- If you didn't, the first run asks for your Stockfish path once and saves it to a `config.json` it creates next to itself; every run after that just works. (Or drop a `stockfish.exe` next to `ChessAnalyser.exe` instead — it's picked up automatically without a rebuild.)
+
+`game_review.html` is written to the same folder as the exe.
+
+Note: Stockfish is licensed under GPLv3. Embedding your own copy for personal use is fine; if you ever hand the exe to someone else, keep Stockfish's license text/attribution with it (see [stockfishchess.org](https://stockfishchess.org/) for details).
 
 ## Known Limitation
 
