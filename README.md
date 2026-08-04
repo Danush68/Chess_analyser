@@ -1,10 +1,11 @@
 # Chess Analyser
 
-A small tool that takes a PGN game, runs it through Stockfish move by move, and produces a console report plus an interactive, chess.com-style HTML review board.
+A small tool that pulls a game straight from your Chess.com account, runs it through Stockfish move by move, and produces a console report plus an interactive, chess.com-style HTML review board. No more manually downloading/uploading PGN files.
 
 ## Features
 
-- Loads a game from a PGN file.
+- Fetches your recent games directly from Chess.com (via their public API) given just your username — pick one from a numbered list, or grab the most recent automatically.
+- Can still analyse a local `.pgn` file if you pass `--pgn path/to/file.pgn`.
 - Analyses every position with Stockfish (configurable search depth).
 - Classifies each move as Best / Excellent / Good / Inaccuracy / Mistake / Blunder based on centipawn loss.
 - Prints a console summary: accuracy estimate, average centipawn loss, move-quality counts, and the worst mistakes/blunders per side.
@@ -20,38 +21,48 @@ A small tool that takes a PGN game, runs it through Stockfish move by move, and 
 
 - Python 3.9+
 - [python-chess](https://pypi.org/project/chess/) (`pip install chess`)
+- [requests](https://pypi.org/project/requests/) (`pip install requests`)
 - A local [Stockfish](https://stockfishchess.org/download/) executable
 
 ## Project Structure
 
 | File | Purpose |
 |---|---|
-| `main.py` | Entry point — wires everything together and runs the analysis. |
+| `main.py` | Entry point — fetches the game, wires everything together, runs the analysis. |
+| `chesscom.py` | Client for the Chess.com public API — lists your recent games and returns their PGN. |
 | `engine.py` | Thin wrapper around Stockfish (UCI) via `python-chess`. Returns best move, evaluation, and a display string per position. |
-| `pgn_reader.py` | Loads a game from a `.pgn` file. |
+| `pgn_reader.py` | Loads a game from a `.pgn` file, or parses one from a raw PGN string (used for games fetched from Chess.com). |
 | `report.py` | Move classification, console report, and the HTML viewer generator/template. |
 
 ## Setup
 
-1. Install the dependency:
+1. Install dependencies:
    ```
-   pip install chess
+   pip install chess requests
    ```
 2. Download Stockfish and note the path to the executable.
 3. Open `main.py` and set:
    ```python
    STOCKFISH_PATH = r"C:\path\to\stockfish.exe"
-   PGN_FILE = r"your_game.pgn"
    ```
 4. (Optional) Adjust `DEPTH` in `main.py` — higher is more accurate but slower. Default is 15.
 
 ## Usage
 
+**Analyse a game from Chess.com:**
 ```
-python main.py
+python main.py your_chesscom_username
+```
+(or just run `python main.py` and it'll prompt you for a username)
+
+You'll see a numbered list of your recent games — pick one, or hit Enter to grab the most recent.
+
+**Analyse a local PGN file instead:**
+```
+python main.py --pgn path/to/game.pgn
 ```
 
-This will:
+Either way, this will:
 1. Print move-by-move analysis and a summary report to the console.
 2. Write `game_review.html` next to the script.
 3. Open that file automatically in your default browser.
