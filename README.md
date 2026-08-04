@@ -33,19 +33,18 @@ A small tool that pulls a game straight from your Chess.com account, runs it thr
 | `engine.py` | Thin wrapper around Stockfish (UCI) via `python-chess`. Returns best move, evaluation, and a display string per position. |
 | `pgn_reader.py` | Loads a game from a `.pgn` file, or parses one from a raw PGN string (used for games fetched from Chess.com). |
 | `report.py` | Move classification, console report, and the HTML viewer generator/template. |
+| `config.py` | Remembers your Stockfish path in a `config.json` next to the app (asks once, on first run). |
+| `requirements.txt` | Python dependencies. |
+| `build.bat` | One-command script to package the app into a standalone Windows `.exe`. |
 
 ## Setup
 
 1. Install dependencies:
    ```
-   pip install chess requests
+   pip install -r requirements.txt
    ```
-2. Download Stockfish and note the path to the executable.
-3. Open `main.py` and set:
-   ```python
-   STOCKFISH_PATH = r"C:\path\to\stockfish.exe"
-   ```
-4. (Optional) Adjust `DEPTH` in `main.py` — higher is more accurate but slower. Default is 15.
+2. Download Stockfish (stockfishchess.org/download) — you don't need to put it anywhere specific, or edit any file. The first time you run the app it'll ask for the path once and remember it.
+3. (Optional) Adjust `DEPTH` in `main.py` — higher is more accurate but slower. Default is 15.
 
 ## Usage
 
@@ -77,6 +76,18 @@ Either way, this will:
 | Inaccuracy | 51–100 |
 | Mistake | 101–200 |
 | Blunder | 200+ |
+
+## Building a standalone .exe
+
+You can package this into a single `ChessAnalyser.exe` that runs without Python installed, using [PyInstaller](https://pyinstaller.org/). This has to be built on Windows — PyInstaller doesn't cross-compile, so a `.exe` can't be produced from a non-Windows machine.
+
+1. Make sure `requirements.txt` is installed.
+2. Run `build.bat` (double-click it, or run it from a terminal in this folder).
+3. It installs PyInstaller, builds the exe, and drops it at `dist\ChessAnalyser.exe`.
+
+Copy `ChessAnalyser.exe` anywhere you like — Desktop, a USB stick, wherever. Double-click it (or run `ChessAnalyser.exe your_username` from a terminal). The first run asks for your Stockfish path once and saves it to a `config.json` it creates next to itself; every run after that just works. `game_review.html` is written to that same folder too.
+
+If you'd rather not be asked at all, drop a `stockfish.exe` in the same folder as `ChessAnalyser.exe` — it's picked up automatically.
 
 ## Known Limitation
 

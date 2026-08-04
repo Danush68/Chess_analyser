@@ -161,11 +161,111 @@ def generate_html_report(positions, game, output_path="game_review.html"):
     }
 
     html = _HTML_TEMPLATE.replace("__DATA__", json.dumps(data))
+    html = html.replace("__PIECE_DEFS__", _PIECE_DEFS)
 
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(html)
 
     return output_path
+
+
+# Hand-drawn vector piece set (viewBox 0 0 45 45) with glossy gradient shading,
+# styled to sit on a Chess.com-style green board (ivory pieces with a warm
+# outline, charcoal pieces with a light rim, soft drop shadow under each base).
+_GRADIENTS = (
+    '<linearGradient id="wGrad" x1="0" y1="0" x2="0.15" y2="1">'
+    '<stop offset="0%" stop-color="#ffffff"/>'
+    '<stop offset="55%" stop-color="#f0ebe0"/>'
+    '<stop offset="100%" stop-color="#d3cbb8"/>'
+    '</linearGradient>'
+    '<linearGradient id="bGrad" x1="0" y1="0" x2="0.15" y2="1">'
+    '<stop offset="0%" stop-color="#6e6e6e"/>'
+    '<stop offset="55%" stop-color="#3d3d3d"/>'
+    '<stop offset="100%" stop-color="#1a1a1a"/>'
+    '</linearGradient>'
+    '<radialGradient id="shadowGrad" cx="50%" cy="50%" r="50%">'
+    '<stop offset="0%" stop-color="#000000" stop-opacity="0.35"/>'
+    '<stop offset="100%" stop-color="#000000" stop-opacity="0"/>'
+    '</radialGradient>'
+)
+
+_PAWN = ('<ellipse cx="22.5" cy="40.5" rx="11" ry="2.2" fill="url(#shadowGrad)" stroke="none"/>'
+         '<circle cx="22.5" cy="12.5" r="6.3"/>'
+         '<path d="M17 19.5 C17 16.3 19 14.7 22.5 14.7 C26 14.7 28 16.3 28 19.5 L29.7 27 C30.2 29 29 30.5 27 30.5 '
+         'L18 30.5 C16 30.5 14.8 29 15.3 27 Z"/>'
+         '<path d="M13.5 34 C13.5 31.3 15.7 30.3 18 30.3 L27 30.3 C29.3 30.3 31.5 31.3 31.5 34 L32.7 37.3 L12.3 37.3 Z"/>'
+         '<rect x="10.5" y="37.3" width="24" height="3.8" rx="1.6"/>')
+
+_ROOK = ('<ellipse cx="22.5" cy="36" rx="12" ry="2.2" fill="url(#shadowGrad)" stroke="none"/>'
+         '<path d="M12.5,18 L12.5,10.5 L17,10.5 L17,13.7 L20.2,13.7 L20.2,10.5 L24.8,10.5 L24.8,13.7 '
+         'L28,13.7 L28,10.5 L32.5,10.5 L32.5,18 Z"/>'
+         '<path d="M13.5,18 L31.5,18 L33,32.5 L12,32.5 Z"/>'
+         '<rect x="10.5" y="32.5" width="24" height="4" rx="1.6"/>')
+
+_KNIGHT = ('<ellipse cx="22" cy="36" rx="13" ry="2.2" fill="url(#shadowGrad)" stroke="none"/>'
+           '<path d="M8.5,29 C7.5,24.5 9,20.3 12,17 C14,14.8 16.3,13 19,11.7 '
+           'C18.6,10.3 19,8.8 20.3,7.8 C21.8,6.7 23.5,7.2 24.3,8.7 '
+           'C27,8 29.8,8.8 32,11 C34,13 35.2,15.8 34.8,18.7 '
+           'C36.3,20 36.5,22.2 35,23.7 C36,25 35.3,27 33.3,27.3 '
+           'C32.3,25.8 30.3,25.7 29.2,27 C28.5,27.8 28.5,29 29.2,30 '
+           'C26,30.8 22,30.8 18.7,30.2 L13.5,29 C11.3,28.6 9.7,28.8 8.5,29 Z"/>'
+           '<path d="M13.5 34.3 C13.5 31.6 16 30.6 19 30.6 L28 30.6 C31.3 30.6 33.5 31.6 33.5 34.3 '
+           'L34.7 37.3 L11.3 37.3 Z"/>'
+           '<rect x="9.5" y="37.3" width="26" height="3.8" rx="1.6"/>')
+
+_BISHOP = ('<ellipse cx="22.5" cy="34" rx="11.5" ry="2.2" fill="url(#shadowGrad)" stroke="none"/>'
+           '<circle cx="22.5" cy="8.5" r="2.6"/>'
+           '<ellipse cx="22.5" cy="13.3" rx="4.5" ry="1.6"/>'
+           '<path d="M18,30.3 C15.7,25.8 15.7,19.5 19,15.3 C20.2,13.7 21.3,12.6 22.5,11.1 '
+           'C23.7,12.6 24.8,13.7 26,15.3 C29.3,19.5 29.3,25.8 27,30.3 Z"/>'
+           '<path d="M13.5 34 C13.5 31.3 15.7 30.3 18 30.3 L27 30.3 C29.3 30.3 31.5 31.3 31.5 34 L32.7 37.3 L12.3 37.3 Z"/>'
+           '<rect x="10.5" y="37.3" width="24" height="3.8" rx="1.6"/>'
+           '<path d="M18,20 L27,25.5" stroke-width="1.4" fill="none"/>')
+
+_QUEEN = ('<ellipse cx="22.5" cy="36" rx="12" ry="2.2" fill="url(#shadowGrad)" stroke="none"/>'
+          '<circle cx="12.7" cy="12.8" r="2.1"/><circle cx="18.3" cy="8.8" r="2.1"/>'
+          '<circle cx="22.5" cy="7.2" r="2.1"/><circle cx="26.7" cy="8.8" r="2.1"/>'
+          '<circle cx="32.3" cy="12.8" r="2.1"/>'
+          '<path d="M14,16 L31,16 L28.7,21 C29.3,24.7 28.7,28.3 27,31.3 L18,31.3 '
+          'C16.3,28.3 15.7,24.7 16.3,21 Z"/>'
+          '<path d="M13.5 34 C13.5 31.3 15.7 30.3 18 30.3 L27 30.3 C29.3 30.3 31.5 31.3 31.5 34 L32.7 37.3 L12.3 37.3 Z"/>'
+          '<rect x="10.5" y="37.3" width="24" height="3.8" rx="1.6"/>')
+
+_KING = ('<ellipse cx="22.5" cy="36" rx="12" ry="2.2" fill="url(#shadowGrad)" stroke="none"/>'
+         '<rect x="21.2" y="4.8" width="2.6" height="7.5" rx="1"/>'
+         '<rect x="18.2" y="7.8" width="8.6" height="2.5" rx="1"/>'
+         '<path d="M17,19.5 C17,16 18.9,14.3 22.5,14.3 C26.1,14.3 28,16 28,19.5 '
+         'C30.2,23.2 30.2,27.3 27.8,31.3 L17.2,31.3 C14.8,27.3 14.8,23.2 17,19.5 Z"/>'
+         '<path d="M16.2,23.5 L28.8,23.5" stroke-width="1.3" fill="none"/>'
+         '<path d="M13.5 34 C13.5 31.3 15.7 30.3 18 30.3 L27 30.3 C29.3 30.3 31.5 31.3 31.5 34 L32.7 37.3 L12.3 37.3 Z"/>'
+         '<rect x="10.5" y="37.3" width="24" height="3.8" rx="1.6"/>')
+
+_KNIGHT_EYE = '<circle cx="16" cy="18.5" r="1.3" fill="#eee2c8"/>'
+
+_PIECE_SHAPES = {"p": _PAWN, "r": _ROOK, "n": _KNIGHT, "b": _BISHOP, "q": _QUEEN, "k": _KING}
+
+_WHITE_STYLE = 'fill="url(#wGrad)" stroke="#8c8468" stroke-width="0.9"'
+_BLACK_STYLE = 'fill="url(#bGrad)" stroke="#0f0f0f" stroke-width="0.7"'
+
+
+def _build_piece_defs():
+    parts = [_GRADIENTS]
+    for letter, shape in _PIECE_SHAPES.items():
+        eye = _KNIGHT_EYE if letter == "n" else ""
+        parts.append(
+            f'<symbol id="w{letter}" viewBox="0 0 45 45">'
+            f'<g {_WHITE_STYLE} stroke-linejoin="round" stroke-linecap="round">{shape}{eye}</g>'
+            f'</symbol>'
+        )
+        parts.append(
+            f'<symbol id="b{letter}" viewBox="0 0 45 45">'
+            f'<g {_BLACK_STYLE} stroke-linejoin="round" stroke-linecap="round">{shape}{eye}</g>'
+            f'</symbol>'
+        )
+    return "\n".join(parts)
+
+
+_PIECE_DEFS = _build_piece_defs()
 
 
 _HTML_TEMPLATE = r"""<!DOCTYPE html>
@@ -181,9 +281,9 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     --text: #e8e6e3;
     --muted: #9b9895;
     --accent: #81b64c;
-    --light-sq: #f0d9b5;
-    --dark-sq: #b58863;
-    --lastmove: rgba(255, 255, 0, 0.35);
+    --light-sq: #eeeed2;
+    --dark-sq: #769656;
+    --lastmove: rgba(255, 255, 51, 0.5);
   }
   * { box-sizing: border-box; }
   body {
@@ -207,7 +307,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
   .eval-bar {
     width: 22px;
-    height: 512px;
+    height: 532px;
     background: #1a1a1a;
     border-radius: 3px;
     position: relative;
@@ -237,11 +337,12 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     display: grid;
     grid-template-columns: repeat(8, 64px);
     grid-template-rows: repeat(8, 64px);
-    width: 512px;
-    height: 512px;
-    border: 2px solid #1a1a1a;
-    border-radius: 3px;
+    width: 532px;
+    height: 532px;
+    border: 10px solid #1e1c19;
+    border-radius: 6px;
     overflow: hidden;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
   }
   .sq {
     position: relative;
@@ -257,21 +358,21 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     inset: 0;
     background: var(--lastmove);
   }
-  .piece {
-    font-size: 46px;
-    line-height: 1;
+  .piece-svg {
+    width: 78%;
+    height: 78%;
     z-index: 1;
-    user-select: none;
+    filter: drop-shadow(0 2px 1px rgba(0, 0, 0, 0.35));
+    pointer-events: none;
   }
-  .white-piece { color: #fbfbfb; text-shadow: 0 0 1px #000, 0 0 2px #000; }
-  .black-piece { color: #1a1a1a; text-shadow: 0 0 1px #999; }
   .coord {
     position: absolute;
     font-size: 10px;
     font-weight: 700;
-    color: rgba(0,0,0,0.35);
     z-index: 1;
   }
+  .sq.light .coord { color: var(--dark-sq); }
+  .sq.dark .coord { color: var(--light-sq); }
   .rank-label { top: 2px; left: 3px; }
   .file-label { bottom: 2px; right: 3px; }
   .move-badge {
@@ -386,6 +487,12 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 </head>
 <body>
 
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+__PIECE_DEFS__
+</defs>
+</svg>
+
 <div class="app">
   <div class="board-wrap">
     <div class="eval-bar">
@@ -413,7 +520,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 const DATA = __DATA__;
 const positions = DATA.positions;
 const FILES = ['a','b','c','d','e','f','g','h'];
-const PIECES = { p: '♟', r: '♜', n: '♞', b: '♝', q: '♛', k: '♚' };
+const SVG_NS = 'http://www.w3.org/2000/svg';
 const LABEL_SYMBOLS = {
   'Best': '✓',
   'Excellent': '✓',
@@ -466,10 +573,14 @@ function renderBoard(pos) {
       }
       const piece = board[r][c];
       if (piece) {
-        const span = document.createElement('span');
-        span.className = 'piece ' + (piece === piece.toUpperCase() ? 'white-piece' : 'black-piece');
-        span.textContent = PIECES[piece.toLowerCase()];
-        sq.appendChild(span);
+        const symId = (piece === piece.toUpperCase() ? 'w' : 'b') + piece.toLowerCase();
+        const svg = document.createElementNS(SVG_NS, 'svg');
+        svg.setAttribute('viewBox', '0 0 45 45');
+        svg.setAttribute('class', 'piece-svg');
+        const use = document.createElementNS(SVG_NS, 'use');
+        use.setAttribute('href', '#' + symId);
+        svg.appendChild(use);
+        sq.appendChild(svg);
       }
       if (lastToRC && r === lastToRC[0] && c === lastToRC[1] && pos.label) {
         const badge = document.createElement('span');

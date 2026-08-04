@@ -1,16 +1,17 @@
 import argparse
+import os
 import sys
 import webbrowser
 from pathlib import Path
 
 from chesscom import get_recent_games, ChessComError
+from config import get_app_dir, get_stockfish_path
 from engine import ChessEngine
 from pgn_reader import PGNReader
 from report import analyse_game, print_console_report, generate_html_report
 
-STOCKFISH_PATH = r"C:\Users\Danush Venkatesh\Downloads\stockfish-windows-x86-64-avx2\stockfish\stockfish-windows-x86-64-avx2.exe"
 DEPTH = 15
-HTML_OUTPUT = "game_review.html"
+HTML_FILENAME = "game_review.html"
 GAME_LIST_LIMIT = 15
 
 
@@ -53,7 +54,7 @@ def choose_game_interactively(username):
     return games[index]["pgn"]
 
 
-def main():
+def run():
     args = parse_args()
 
     if args.pgn:
@@ -67,7 +68,8 @@ def main():
         print("Could not parse a game from that PGN.")
         sys.exit(1)
 
-    engine = ChessEngine(STOCKFISH_PATH)
+    stockfish_path = get_stockfish_path()
+    engine = ChessEngine(stockfish_path)
 
     print("=" * 60)
     print("Analysing Game")
@@ -78,9 +80,23 @@ def main():
 
     engine.close()
 
-    output_path = generate_html_report(positions, game, HTML_OUTPUT)
+    output_path = os.path.join(get_app_dir(), HTML_FILENAME)
+    output_path = generate_html_report(positions, game, output_path)
     print(f"\nOpening game review in your browser: {output_path}")
     webbrowser.open(Path(output_path).resolve().as_uri())
+
+
+def main():
+    try:
+        run()
+    except Exception as e:
+        print(f"\nSomething went wrong: {e}")
+        raise
+    finally:
+        # Keep the window open when double-clicked as a packaged .exe,
+        # otherwise it flashes closed before you can read the output.
+        if getattr(sys, "frozen", False):
+            input("\nPress Enter to exit...")
 
 
 if __name__ == "__main__":
