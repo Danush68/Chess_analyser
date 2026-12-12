@@ -324,6 +324,7 @@ async function analyseGame(pgn, depth, onProgress) {
     whiteElo: headers.WhiteElo && headers.WhiteElo !== '?' ? headers.WhiteElo : '',
     blackElo: headers.BlackElo && headers.BlackElo !== '?' ? headers.BlackElo : '',
     result: headers.Result || '*',
+    termination: headers.Termination || '',
     event: headers.Event || '',
     date: headers.Date || '',
     opening,
@@ -646,7 +647,56 @@ function squareToRC(sq) {
   return [8 - parseInt(sq[1], 10), FILES.indexOf(sq[0])];
 }
 
+// How the game ended, shown on the final position of the game (not in a variation).
+// Returns null, or { winner: 'w' | 'b' | null, how, text }
+function gameEnd(pos) {
+  if (!DATA || variation || pos !== positions[positions.length - 1]) return null;
+  const result = DATA.result;
+  if (!['1-0', '0-1', '1/2-1/2'].includes(result)) return null;
+  const t = (DATA.termination || '').toLowerCase();
+  let board = null;
+  try { board = new Chess(pos.fen); } catch {}
+
+  if (result === '1/2-1/2') {
+    const how = board?.isStalemate() ? 'stalemate'
+      : /repetition/.test(t) || board?.isThreefoldRepetition() ? 'repetition'
+      : /insufficient/.test(t) || board?.isInsufficientMaterial() ? 'insufficient material'
+      : /50|fifty/.test(t) ? '50-move rule'
+      : /agree/.test(t) ? 'agreement'
+      : /time/.test(t) ? 'timeout vs insufficient material' : '';
+    return { winner: null, how: 'draw', text: 'Draw' + (how ? ' by ' + how : '') };
+  }
+  const winner = result === '1-0' ? 'w' : 'b';
+  const how = board?.isCheckmate() || /checkmate/.test(t) ? 'checkmate'
+    : /time|forfeit/.test(t) ? 'time'
+    : /abandon/.test(t) ? 'abandonment'
+    : 'resignation';   // e.g. "won by resignation", or Lichess's "Normal" without mate
+  const name = winner === 'w' ? DATA.white : DATA.black;
+  return { winner, how, text: `${name} won by ${how === 'time' ? 'timeout' : how}` };
+}
+
+const END_SYMBOLS = { checkmate: '#', resignation: '⚑', abandonment: '⚑', time: '◔' };
+
+function resultBadge(end, kingColor) {
+  const b = document.createElement('span');
+  if (end.winner === null) {
+    b.className = 'result-badge draw';
+    b.textContent = '½';
+    b.title = end.text;
+  } else if (end.winner === kingColor) {
+    b.className = 'result-badge win';
+    b.textContent = '♚';
+    b.title = 'Winner';
+  } else {
+    b.className = 'result-badge loss';
+    b.textContent = END_SYMBOLS[end.how] || '⚑';
+    b.title = end.text;
+  }
+  return b;
+}
+
 function renderBoard(pos) {
+  const end = gameEnd(pos);
   const board = fenToBoard(pos.fen);
   const boardEl = $('board');
   boardEl.innerHTML = '';
@@ -676,7 +726,9 @@ function renderBoard(pos) {
         if (pieceDrag && pieceDrag.ghost && pieceDrag.from === name) img.classList.add('drag-src');
         sq.appendChild(img);
       }
-      if (isTo && pos.label) {
+      const kingColor = piece === 'K' ? 'w' : piece === 'k' ? 'b' : null;
+      if (end && kingColor) sq.appendChild(resultBadge(end, kingColor));
+      if (isTo && pos.label && !(end && kingColor)) {
         const badge = document.createElement('span');
         badge.className = 'move-badge';
         badge.style.background = CLASS_COLORS[pos.label] || '#888';
@@ -738,7 +790,10 @@ function renderCaption(pos) {
     html += '<span class="badge" style="background:' + (CLASS_COLORS[pos.label] || '#888') + '">' + pos.label + '</span>';
   }
   // Always add the second line (empty when not needed) so the box keeps its height
-  const alt = pos.pending ? 'Analysing…' : pos.best_alt && pos.label !== 'Book' ? 'Best was ' + escapeHtml(pos.best_alt) : '';
+  const end = gameEnd(pos);
+  const alt = pos.pending ? 'Analysing…'
+    : end ? `<span class="end-text ${end.winner ? 'decisive' : ''}">${escapeHtml(DATA.result)} · ${escapeHtml(end.text)}</span>`
+    : pos.best_alt && pos.label !== 'Book' ? 'Best was ' + escapeHtml(pos.best_alt) : '';
   html += '<div class="alt">' + alt + '</div>';
   cap.innerHTML = html;
 }

@@ -166,6 +166,17 @@
   .sq.dark .coord { color: var(--light-sq); }
   .rank-label { top: 2px; left: 3px; }
   .file-label { bottom: 2px; right: 3px; }
+  .result-badge {
+    position: absolute; top: 1px; right: 1px; z-index: 4;
+    width: calc(var(--sq) * 0.36); height: calc(var(--sq) * 0.36); min-width: 18px; min-height: 18px;
+    border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    font-size: calc(var(--sq) * 0.22); font-weight: 800; color: #fff; line-height: 1;
+    border: 2px solid #1e1e1e; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  }
+  .result-badge.win { background: #5aa83a; }
+  .result-badge.loss { background: #d64545; }
+  .result-badge.draw { background: #8a8a8a; }
+  .end-text { color: var(--text); font-weight: 600; }
   .move-badge {
     position: absolute;
     top: 2px;
