@@ -1,0 +1,664 @@
+// Chess Analyser — browser version.
+// Everything runs on the visitor's device: games are fetched from the public
+// Chess.com / Lichess APIs and analysed with Stockfish.js in a Web Worker.
+
+import { Chess } from './vendor/chess.js';
+
+const ENGINE_PATH = 'engine/stockfish-19-lite-single.js';
+const GAME_LIST_LIMIT = 20;
+
+// ---------------------------------------------------------------------------
+// Move classification and accuracy (same rules as report.py)
+// ---------------------------------------------------------------------------
+
+const CLASSIFICATIONS = [
+  [10, 'Best', '#6f9a3d'],
+  [25, 'Excellent', '#4f9a94'],
+  [50, 'Good', '#6ba5c9'],
+  [100, 'Inaccuracy', '#e0c04a'],
+  [200, 'Mistake', '#e0912f'],
+  [Infinity, 'Blunder', '#d64545'],
+];
+const CLASS_COLORS = Object.fromEntries(CLASSIFICATIONS.map(([, l, c]) => [l, c]));
+const MATE_SCORE = 100000;
+const EVAL_CAP = 1000; // evals capped at +/-10 pawns; mates would wreck averages
+
+function classify(cpLoss) {
+  for (const [t, label] of CLASSIFICATIONS) if (cpLoss <= t) return label;
+}
+const clampCp = (cp) => Math.max(-EVAL_CAP, Math.min(EVAL_CAP, cp));
+
+function winPercent(cp) {
+  cp = clampCp(cp);
+  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+}
+
+function moveAccuracy(before, after) {
+  const drop = Math.max(0, before - after);
+  const acc = 103.1668100711649 * Math.exp(-0.04354415386753951 * drop) - 3.166924740191411;
+  return Math.max(0, Math.min(100, acc + 1));
+}
+
+function stdDev(xs) {
+  const m = xs.reduce((a, b) => a + b, 0) / xs.length;
+  return Math.sqrt(xs.reduce((a, x) => a + (x - m) ** 2, 0) / xs.length);
+}
+
+// Lichess-style game accuracy: mean of a volatility-weighted mean and the
+// harmonic mean of per-move accuracies.
+function gameAccuracies(positions) {
+  const wins = positions.map((p) => winPercent(p.cp));
+  const nMoves = wins.length - 1;
+  if (nMoves < 1) return {};
+  let win = Math.max(2, Math.min(8, Math.floor(nMoves / 10)));
+  win = Math.min(win, wins.length);
+  const windows = [];
+  for (let i = 0; i < win - 2; i++) windows.push(wins.slice(0, win));
+  for (let i = 0; i + win <= wins.length; i++) windows.push(wins.slice(i, i + win));
+  const weights = windows.map((w) => Math.max(0.5, Math.min(12, stdDev(w))));
+
+  const perSide = { White: [], Black: [] };
+  for (let i = 0; i < nMoves; i++) {
+    const whiteMoved = positions[i + 1].color === 'White';
+    let before = wins[i], after = wins[i + 1];
+    if (!whiteMoved) { before = 100 - before; after = 100 - after; }
+    const weight = i < weights.length ? weights[i] : weights[weights.length - 1];
+    perSide[whiteMoved ? 'White' : 'Black'].push([moveAccuracy(before, after), weight]);
+  }
+  const result = {};
+  for (const [color, items] of Object.entries(perSide)) {
+    if (!items.length) continue;
+    const weighted = items.reduce((a, [acc, w]) => a + acc * w, 0) / items.reduce((a, [, w]) => a + w, 0);
+    const harmonic = items.length / items.reduce((a, [acc]) => a + 1 / Math.max(acc, 1), 0);
+    result[color] = (weighted + harmonic) / 2;
+  }
+  return result;
+}
+
+function summarise(positions) {
+  const acc = gameAccuracies(positions);
+  const summary = {};
+  for (const color of ['White', 'Black']) {
+    const moves = positions.filter((p) => p.color === color);
+    if (!moves.length) continue;
+    const acpl = moves.reduce((a, p) => a + p.cp_loss, 0) / moves.length;
+    const counts = {};
+    for (const p of moves) counts[p.label] = (counts[p.label] || 0) + 1;
+    summary[color] = {
+      accuracy: Math.round((acc[color] || 0) * 10) / 10,
+      acpl: Math.round(acpl * 10) / 10,
+      counts,
+    };
+  }
+  return summary;
+}
+
+// ---------------------------------------------------------------------------
+// Stockfish in a Web Worker (UCI protocol over postMessage)
+// ---------------------------------------------------------------------------
+
+class Engine {
+  constructor(path) {
+    this.worker = new Worker(path);
+    this.listeners = [];
+    this.worker.onmessage = (e) => {
+      const line = typeof e.data === 'string' ? e.data : String(e.data);
+      for (const fn of [...this.listeners]) fn(line);
+    };
+  }
+
+  waitFor(predicate, commands = []) {
+    return new Promise((resolve) => {
+      const fn = (line) => {
+        if (predicate(line)) {
+          this.listeners = this.listeners.filter((x) => x !== fn);
+          resolve(line);
+        }
+      };
+      this.listeners.push(fn);
+      for (const c of [].concat(commands)) this.worker.postMessage(c);
+    });
+  }
+
+  async init() {
+    await this.waitFor((l) => l === 'uciok', 'uci');
+    await this.waitFor((l) => l === 'readyok', ['ucinewgame', 'isready']);
+  }
+
+  // Returns { bestMove (uci or null), cp (White's view), display }
+  async analyse(fen, depth) {
+    let last = null;
+    const onInfo = (line) => {
+      if (line.startsWith('info') && / score /.test(line) &&
+          !/ multipv [2-9]/.test(line) && !/ (upper|lower)bound/.test(line)) last = line;
+    };
+    this.listeners.push(onInfo);
+    const done = await this.waitFor((l) => l.startsWith('bestmove'),
+      ['position fen ' + fen, 'go depth ' + depth]);
+    this.listeners = this.listeners.filter((x) => x !== onInfo);
+
+    const bm = /^bestmove (\S+)/.exec(done);
+    const bestMove = bm && bm[1] !== '(none)' ? bm[1] : null;
+    const sign = fen.split(' ')[1] === 'w' ? 1 : -1; // engine scores are side-to-move
+    const sc = last && / score (cp|mate) (-?\d+)/.exec(last);
+
+    if (!sc) return { bestMove, cp: 0, display: '0.00' };
+    const v = parseInt(sc[2], 10);
+    if (sc[1] === 'mate') {
+      if (v === 0) { // side to move has been checkmated
+        return { bestMove, cp: -sign * MATE_SCORE, display: 'Checkmate' };
+      }
+      const whiteMate = v * sign;
+      return { bestMove, cp: whiteMate > 0 ? MATE_SCORE : -MATE_SCORE, display: 'Mate in ' + whiteMate };
+    }
+    const cp = v * sign;
+    return { bestMove, cp, display: (cp >= 0 ? '+' : '') + (cp / 100).toFixed(2) };
+  }
+
+  stop() { this.worker.terminate(); }
+}
+
+let engine = null;
+async function getEngine() {
+  if (!engine) {
+    engine = new Engine(ENGINE_PATH);
+    await engine.init();
+  }
+  return engine;
+}
+
+// ---------------------------------------------------------------------------
+// Analysing a whole game
+// ---------------------------------------------------------------------------
+
+function uciToSan(fen, uci) {
+  if (!uci) return null;
+  try {
+    const b = new Chess(fen);
+    return b.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }).san;
+  } catch { return null; }
+}
+
+async function analyseGame(pgn, depth, onProgress) {
+  const game = new Chess();
+  try {
+    game.loadPgn(pgn);
+  } catch (e) {
+    throw new Error('Could not read that PGN: ' + e.message);
+  }
+  const headers = game.getHeaders();
+  const moves = game.history({ verbose: true });
+  if (!moves.length) throw new Error('That game has no moves.');
+
+  const eng = await getEngine();
+  eng.worker.postMessage('ucinewgame');
+
+  const startFen = moves[0].before;
+  let prev = await eng.analyse(startFen, depth);
+  const positions = [{
+    ply: 0, move_number: 0, color: null, san: null, fen: startFen,
+    from_sq: null, to_sq: null, cp: prev.cp, display: prev.display,
+    cp_loss: 0, label: null, best_alt: null,
+  }];
+  onProgress(0, moves.length);
+
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
+    const moverWhite = m.color === 'w';
+    const curr = await eng.analyse(m.after, depth);
+    const before = clampCp(prev.cp), after = clampCp(curr.cp);
+    const cpLoss = Math.max(0, moverWhite ? before - after : after - before);
+    const bestSan = uciToSan(m.before, prev.bestMove);
+
+    positions.push({
+      ply: i + 1,
+      move_number: parseInt(m.before.split(' ')[5], 10),
+      color: moverWhite ? 'White' : 'Black',
+      san: m.san,
+      fen: m.after,
+      from_sq: m.from,
+      to_sq: m.to,
+      cp: curr.cp,
+      display: curr.display,
+      cp_loss: cpLoss,
+      label: classify(cpLoss),
+      best_alt: bestSan && bestSan !== m.san ? bestSan : null,
+    });
+    prev = curr;
+    onProgress(i + 1, moves.length);
+  }
+
+  return {
+    white: headers.White || 'White',
+    black: headers.Black || 'Black',
+    result: headers.Result || '*',
+    event: headers.Event || '',
+    date: headers.Date || '',
+    positions,
+    summary: summarise(positions),
+    colors: CLASS_COLORS,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Fetching games
+// ---------------------------------------------------------------------------
+
+const CHESSCOM_RESULTS = {
+  win: 'Won', checkmated: 'Lost', resigned: 'Lost', timeout: 'Lost', abandoned: 'Lost',
+  agreed: 'Draw', repetition: 'Draw', stalemate: 'Draw', insufficient: 'Draw',
+  '50move': 'Draw', timevsinsufficient: 'Draw',
+};
+
+async function getJson(url) {
+  let resp;
+  try {
+    resp = await fetch(url);
+  } catch {
+    throw new Error('Network error — check your connection and try again.');
+  }
+  if (resp.status === 404) throw new Error('User not found. Check the username.');
+  if (!resp.ok) throw new Error('The server returned an error (' + resp.status + ').');
+  return resp.json();
+}
+
+async function fetchChessCom(username) {
+  const u = encodeURIComponent(username.toLowerCase());
+  const { archives = [] } = await getJson(`https://api.chess.com/pub/player/${u}/games/archives`);
+  const games = [];
+  for (const url of archives.slice().reverse()) {
+    const data = await getJson(url);
+    const month = (data.games || [])
+      .filter((g) => g.pgn && (g.rules || 'chess') === 'chess')
+      .sort((a, b) => (b.end_time || 0) - (a.end_time || 0));
+    for (const g of month) {
+      const isWhite = (g.white?.username || '').toLowerCase() === username.toLowerCase();
+      const me = isWhite ? g.white : g.black;
+      const opp = isWhite ? g.black : g.white;
+      games.push({
+        pgn: g.pgn,
+        color: isWhite ? 'White' : 'Black',
+        opponent: opp?.username || '?',
+        result: CHESSCOM_RESULTS[me?.result] || me?.result || '?',
+        date: g.end_time ? new Date(g.end_time * 1000).toISOString().slice(0, 10) : '?',
+        timeClass: g.time_class || '',
+      });
+    }
+    if (games.length >= GAME_LIST_LIMIT) break;
+  }
+  return games.slice(0, GAME_LIST_LIMIT);
+}
+
+async function fetchLichess(username) {
+  const u = encodeURIComponent(username);
+  let resp;
+  try {
+    resp = await fetch(`https://lichess.org/api/games/user/${u}?max=${GAME_LIST_LIMIT}&pgnInJson=true&clocks=false&evals=false`,
+      { headers: { Accept: 'application/x-ndjson' } });
+  } catch {
+    throw new Error('Network error — check your connection and try again.');
+  }
+  if (resp.status === 404) throw new Error('User not found. Check the username.');
+  if (resp.status === 429) throw new Error('Lichess is rate-limiting requests. Wait a minute and try again.');
+  if (!resp.ok) throw new Error('Lichess returned an error (' + resp.status + ').');
+  const lines = (await resp.text()).split('\n').filter((l) => l.trim());
+  const name = (p) => p?.user?.name || (p?.aiLevel ? 'Stockfish level ' + p.aiLevel : '?');
+
+  return lines.map((l) => JSON.parse(l))
+    .filter((g) => g.variant === 'standard' && g.pgn && !['aborted', 'noStart'].includes(g.status))
+    .map((g) => {
+      const isWhite = name(g.players.white).toLowerCase() === username.toLowerCase();
+      const myColor = isWhite ? 'white' : 'black';
+      return {
+        pgn: g.pgn,
+        color: isWhite ? 'White' : 'Black',
+        opponent: name(isWhite ? g.players.black : g.players.white),
+        result: !g.winner ? 'Draw' : (g.winner === myColor ? 'Won' : 'Lost'),
+        date: new Date(g.createdAt).toISOString().slice(0, 10),
+        timeClass: g.speed || '',
+      };
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Page: picking a game
+// ---------------------------------------------------------------------------
+
+const $ = (id) => document.getElementById(id);
+let source = 'chesscom';
+let busy = false;
+
+function store(key, value) { try { localStorage.setItem(key, value); } catch {} }
+function recall(key) { try { return localStorage.getItem(key) || ''; } catch { return ''; } }
+
+function setStatus(text, isError = false) {
+  $('status').textContent = text;
+  $('status').classList.toggle('error', isError);
+}
+
+function setBusy(on) {
+  busy = on;
+  for (const el of document.querySelectorAll('#setup button, #setup input, #setup select, #setup textarea')) {
+    el.disabled = on;
+  }
+}
+
+function selectSource(src) {
+  source = src;
+  for (const t of document.querySelectorAll('.tab')) t.classList.toggle('active', t.dataset.src === src);
+  $('srcUser').hidden = src === 'pgn';
+  $('srcPgn').hidden = src !== 'pgn';
+  $('games').innerHTML = '';
+  $('username').value = recall('user-' + src);
+  setStatus('');
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function loadGames(e) {
+  e.preventDefault();
+  if (busy) return;
+  const username = $('username').value.trim();
+  if (!username) { setStatus('Enter a username first.', true); return; }
+  store('user-' + source, username);
+  $('games').innerHTML = '';
+  setStatus('Fetching recent games…');
+  setBusy(true);
+  try {
+    const games = source === 'chesscom' ? await fetchChessCom(username) : await fetchLichess(username);
+    if (!games.length) { setStatus('No games found for that user.', true); return; }
+    setStatus('Pick a game to analyse:');
+    for (const g of games) {
+      const btn = document.createElement('button');
+      btn.className = 'game-row';
+      btn.innerHTML =
+        `<span class="muted">${escapeHtml(g.date)}</span>` +
+        `<span><span class="dot ${g.color === 'White' ? 'w' : 'b'}"></span>vs ${escapeHtml(g.opponent)}</span>` +
+        `<span class="res-${escapeHtml(g.result)}">${escapeHtml(g.result)}</span>` +
+        `<span class="muted tc">${escapeHtml(g.timeClass)}</span>`;
+      btn.onclick = () => startAnalysis(g.pgn, g.color === 'Black');
+      $('games').appendChild(btn);
+    }
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    setBusy(false);
+  }
+}
+
+function analysePastedPgn() {
+  const pgn = $('pgnText').value.trim();
+  if (!pgn) { setStatus('Paste a PGN first.', true); return; }
+  const me = $('pgnName').value.trim().toLowerCase();
+  const black = (/\[Black\s+"([^"]*)"\]/.exec(pgn) || [])[1] || '';
+  startAnalysis(pgn, !!me && black.toLowerCase() === me);
+}
+
+async function startAnalysis(pgn, flip) {
+  if (busy) return;
+  setBusy(true);
+  const depth = parseInt($('depth').value, 10);
+  $('progress').hidden = false;
+  $('progressBar').style.width = '0%';
+  setStatus('Starting the engine…');
+  const t0 = performance.now();
+  try {
+    const data = await analyseGame(pgn, depth, (done, total) => {
+      $('progressBar').style.width = (100 * done / total) + '%';
+      setStatus(`Analysing move ${done} of ${total}…`);
+    });
+    console.log(`Analysis took ${((performance.now() - t0) / 1000).toFixed(1)}s`);
+    setStatus('');
+    showReview(data, flip);
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    $('progress').hidden = true;
+    setBusy(false);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Page: the review (board, eval bar, move list, summary)
+// ---------------------------------------------------------------------------
+
+const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const LABEL_SYMBOLS = { Best: '✓', Excellent: '✓', Good: '✓', Inaccuracy: '?!', Mistake: '?', Blunder: '??' };
+
+let DATA = null;
+let positions = [];
+let idx = 0;
+let FLIP = false;
+
+function showReview(data, flip) {
+  DATA = data;
+  positions = data.positions;
+  FLIP = flip;
+  idx = 0;
+  $('setup').hidden = true;
+  $('viewer').hidden = false;
+  $('btnNew').hidden = false;
+  buildHeader();
+  buildMoveList();
+  buildSummary();
+  update();
+  window.scrollTo(0, 0);
+}
+
+function backToSetup() {
+  $('viewer').hidden = true;
+  $('setup').hidden = false;
+  $('btnNew').hidden = true;
+  DATA = null;
+}
+
+function fenToBoard(fen) {
+  return fen.split(' ')[0].split('/').map((row) => {
+    const cells = [];
+    for (const ch of row) {
+      if (/\d/.test(ch)) for (let i = 0; i < parseInt(ch, 10); i++) cells.push(null);
+      else cells.push(ch);
+    }
+    return cells;
+  });
+}
+
+function squareToRC(sq) {
+  return [8 - parseInt(sq[1], 10), FILES.indexOf(sq[0])];
+}
+
+function renderBoard(pos) {
+  const board = fenToBoard(pos.fen);
+  const boardEl = $('board');
+  boardEl.innerHTML = '';
+  const fromRC = pos.from_sq ? squareToRC(pos.from_sq) : null;
+  const toRC = pos.to_sq ? squareToRC(pos.to_sq) : null;
+
+  for (let vr = 0; vr < 8; vr++) {
+    for (let vc = 0; vc < 8; vc++) {
+      // vr/vc = position on screen; r/c = actual board square shown there
+      const r = FLIP ? 7 - vr : vr;
+      const c = FLIP ? 7 - vc : vc;
+      const sq = document.createElement('div');
+      sq.className = 'sq ' + ((r + c) % 2 === 0 ? 'light' : 'dark');
+      const isTo = toRC && r === toRC[0] && c === toRC[1];
+      if ((fromRC && r === fromRC[0] && c === fromRC[1]) || isTo) sq.classList.add('lastmove');
+
+      const piece = board[r][c];
+      if (piece) {
+        const svg = document.createElementNS(SVG_NS, 'svg');
+        svg.setAttribute('viewBox', '0 0 45 45');
+        svg.setAttribute('class', 'piece-svg');
+        const use = document.createElementNS(SVG_NS, 'use');
+        use.setAttribute('href', '#' + (piece === piece.toUpperCase() ? 'w' : 'b') + piece.toLowerCase());
+        svg.appendChild(use);
+        sq.appendChild(svg);
+      }
+      if (isTo && pos.label) {
+        const badge = document.createElement('span');
+        badge.className = 'move-badge';
+        badge.style.background = DATA.colors[pos.label] || '#888';
+        badge.textContent = LABEL_SYMBOLS[pos.label] || '';
+        badge.title = pos.label;
+        sq.appendChild(badge);
+      }
+      if (vc === 0) {
+        const lbl = document.createElement('span');
+        lbl.className = 'coord rank-label';
+        lbl.textContent = 8 - r;
+        sq.appendChild(lbl);
+      }
+      if (vr === 7) {
+        const lbl = document.createElement('span');
+        lbl.className = 'coord file-label';
+        lbl.textContent = FILES[c];
+        sq.appendChild(lbl);
+      }
+      boardEl.appendChild(sq);
+    }
+  }
+}
+
+function renderEval(pos) {
+  const whitePct = Math.max(2, Math.min(98, 50 + 50 * Math.tanh(pos.cp / 350)));
+  const fill = $('evalFill');
+  fill.style.height = whitePct + '%';
+  // White's share grows from White's end of the bar
+  fill.style.top = FLIP ? '0' : 'auto';
+  fill.style.bottom = FLIP ? 'auto' : '0';
+
+  // Number sits at the end of the side that's ahead, in a colour that shows up there
+  const whiteAhead = pos.cp >= 0;
+  const atBottom = whiteAhead !== FLIP;
+  const lbl = $('evalLabel');
+  lbl.style.top = atBottom ? 'auto' : '2px';
+  lbl.style.bottom = atBottom ? '2px' : 'auto';
+  lbl.style.color = whiteAhead ? '#333' : '#f5f5f5';
+  const m = /Mate in (-?\d+)/.exec(pos.display);
+  lbl.textContent = pos.display === 'Checkmate' ? '#' : m ? 'M' + Math.abs(m[1]) : Math.abs(pos.cp / 100).toFixed(1);
+  lbl.title = pos.display;
+}
+
+function renderCaption(pos) {
+  const cap = $('caption');
+  if (pos.ply === 0) {
+    cap.innerHTML = '<strong>Starting position</strong><div class="alt"></div>';
+    return;
+  }
+  const dot = pos.color === 'White' ? pos.move_number + '.' : pos.move_number + '...';
+  let html = '<strong>' + dot + ' ' + escapeHtml(pos.san) + '</strong>';
+  if (pos.label) {
+    html += '<span class="badge" style="background:' + (DATA.colors[pos.label] || '#888') + '">' + pos.label + '</span>';
+  }
+  // Always add the second line (empty when not needed) so the box keeps its height
+  html += '<div class="alt">' + (pos.best_alt ? 'Best was ' + escapeHtml(pos.best_alt) : '') + '</div>';
+  cap.innerHTML = html;
+}
+
+function highlightMove() {
+  const prev = document.querySelector('.movesan.active');
+  if (prev) prev.classList.remove('active');
+  const el = document.querySelector('.movesan[data-idx="' + idx + '"]');
+  if (el) {
+    el.classList.add('active');
+    // scroll only the move list, never the whole page
+    const list = $('moveList');
+    const top = el.offsetTop - list.offsetTop;
+    if (top < list.scrollTop) list.scrollTop = top - 4;
+    else if (top + el.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = top + el.offsetHeight - list.clientHeight + 4;
+    }
+  }
+}
+
+function update() {
+  const pos = positions[idx];
+  renderBoard(pos);
+  renderEval(pos);
+  renderCaption(pos);
+  highlightMove();
+}
+
+function goTo(i) {
+  idx = Math.max(0, Math.min(positions.length - 1, i));
+  update();
+}
+
+function buildMoveList() {
+  const el = $('moveList');
+  el.innerHTML = '';
+  let row = null;
+  for (let i = 1; i < positions.length; i++) {
+    const p = positions[i];
+    if (p.color === 'White' || !row) {
+      row = document.createElement('div');
+      row.className = 'movepair';
+      const num = document.createElement('span');
+      num.className = 'movenum';
+      num.textContent = p.move_number + '.';
+      row.appendChild(num);
+      el.appendChild(row);
+    }
+    const span = document.createElement('span');
+    span.className = 'movesan';
+    span.dataset.idx = i;
+    span.textContent = p.san;
+    if (p.label && p.label !== 'Best') span.style.color = DATA.colors[p.label];
+    span.title = p.label || '';
+    span.onclick = () => goTo(i);
+    row.appendChild(span);
+  }
+}
+
+function buildSummary() {
+  const el = $('summary');
+  el.innerHTML = '';
+  for (const color of ['White', 'Black']) {
+    const s = DATA.summary[color];
+    if (!s) continue;
+    const card = document.createElement('div');
+    card.className = 'summary-card';
+    let counts = '';
+    for (const label in s.counts) {
+      counts += '<div class="count-row"><span style="color:' + (DATA.colors[label] || '#ccc') + '">' +
+        label + '</span><span>' + s.counts[label] + '</span></div>';
+    }
+    card.innerHTML = '<h3>' + color + '</h3><div class="accuracy">' + s.accuracy +
+      '% accuracy</div><div class="acpl">ACPL ' + s.acpl + '</div>' + counts;
+    el.appendChild(card);
+  }
+}
+
+function buildHeader() {
+  $('headerInfo').innerHTML = '<strong>' + escapeHtml(DATA.white) + '</strong> <span class="vs">vs</span> <strong>' +
+    escapeHtml(DATA.black) + '</strong><br><span class="vs">' + escapeHtml(DATA.event) + ' ' +
+    escapeHtml(DATA.date) + ' &middot; ' + escapeHtml(DATA.result) + '</span>';
+}
+
+// ---------------------------------------------------------------------------
+// Wiring
+// ---------------------------------------------------------------------------
+
+for (const t of document.querySelectorAll('.tab')) t.onclick = () => !busy && selectSource(t.dataset.src);
+$('userForm').onsubmit = loadGames;
+$('btnPgn').onclick = analysePastedPgn;
+$('btnNew').onclick = backToSetup;
+$('btnFirst').onclick = () => goTo(0);
+$('btnPrev').onclick = () => goTo(idx - 1);
+$('btnNext').onclick = () => goTo(idx + 1);
+$('btnLast').onclick = () => goTo(positions.length - 1);
+$('btnFlip').onclick = () => { FLIP = !FLIP; update(); };
+
+document.addEventListener('keydown', (e) => {
+  if (!DATA || e.target.matches('input, textarea, select')) return;
+  if (e.key === 'ArrowLeft') { goTo(idx - 1); e.preventDefault(); }
+  if (e.key === 'ArrowRight') { goTo(idx + 1); e.preventDefault(); }
+  if (e.key === 'Home') { goTo(0); e.preventDefault(); }
+  if (e.key === 'End') { goTo(positions.length - 1); e.preventDefault(); }
+  if (e.key === 'f' || e.key === 'F') { FLIP = !FLIP; update(); }
+});
+
+selectSource('chesscom');

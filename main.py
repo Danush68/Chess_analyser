@@ -17,7 +17,8 @@ GAME_LIST_LIMIT = 15
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Chess game analyser")
-    parser.add_argument("username", nargs="?", help="Chess.com username")
+    parser.add_argument("username", nargs="?",
+                        help="Chess.com username (also used with --pgn to put your side at the bottom)")
     parser.add_argument("--pgn", help="Analyse a local PGN file instead of fetching from Chess.com")
     return parser.parse_args()
 
@@ -57,6 +58,7 @@ def choose_game_interactively(username):
 def run():
     args = parse_args()
 
+    username = args.username
     if args.pgn:
         game = PGNReader(args.pgn).load_game()
     else:
@@ -81,7 +83,7 @@ def run():
     engine.close()
 
     output_path = os.path.join(get_app_dir(), HTML_FILENAME)
-    output_path = generate_html_report(positions, game, output_path)
+    output_path = generate_html_report(positions, game, output_path, username=username)
     print(f"\nOpening game review in your browser: {output_path}")
     webbrowser.open(Path(output_path).resolve().as_uri())
 

@@ -22,9 +22,72 @@ def classify(cp_loss):
             return label
 
 
-def accuracy_from_acpl(acpl):
-    """Rough accuracy % estimate from average centipawn loss."""
-    return max(0.0, min(100.0, 103.1668 * math.exp(-0.04354 * acpl) - 3.1669))
+# Evaluations are capped at +/-10 pawns. Beyond that the game is decided, and
+# mate scores (stored as +/-100000) would otherwise wreck the averages.
+EVAL_CAP = 1000
+
+
+def clamp_cp(cp):
+    return max(-EVAL_CAP, min(EVAL_CAP, cp))
+
+
+def win_percent(cp):
+    """White's winning chance (0-100) for an eval in centipawns (Lichess model)."""
+    cp = clamp_cp(cp)
+    return 50 + 50 * (2 / (1 + math.exp(-0.00368208 * cp)) - 1)
+
+
+def move_accuracy(win_before, win_after):
+    """Accuracy (0-100) of one move, from the mover's winning chance before/after."""
+    drop = max(0.0, win_before - win_after)
+    acc = 103.1668100711649 * math.exp(-0.04354415386753951 * drop) - 3.166924740191411
+    return max(0.0, min(100.0, acc + 1))  # +1 = Lichess's engine-uncertainty bonus
+
+
+def _std_dev(xs):
+    m = sum(xs) / len(xs)
+    return math.sqrt(sum((x - m) ** 2 for x in xs) / len(xs))
+
+
+def game_accuracies(positions):
+    """
+    Lichess-style game accuracy for each side.
+
+    Each move gets an accuracy from how much winning chance it gave away.
+    The game score is the average of (a) a mean weighted by how sharp the
+    position was around that move and (b) the harmonic mean, which makes a
+    few big blunders count properly.
+    """
+    wins = [win_percent(p["cp"]) for p in positions]
+    n_moves = len(wins) - 1
+    if n_moves < 1:
+        return {}
+
+    window = max(2, min(8, n_moves // 10))
+    window = min(window, len(wins))
+    windows = [wins[:window]] * (window - 2) + [
+        wins[i:i + window] for i in range(len(wins) - window + 1)
+    ]
+    weights = [max(0.5, min(12.0, _std_dev(w))) for w in windows]
+
+    per_side = {"White": [], "Black": []}
+    for i in range(n_moves):
+        white_moved = positions[i + 1]["color"] == "White"
+        before, after = wins[i], wins[i + 1]
+        if not white_moved:
+            before, after = 100 - before, 100 - after
+        weight = weights[i] if i < len(weights) else weights[-1]
+        per_side["White" if white_moved else "Black"].append(
+            (move_accuracy(before, after), weight))
+
+    result = {}
+    for color, items in per_side.items():
+        if not items:
+            continue
+        weighted = sum(a * w for a, w in items) / sum(w for _, w in items)
+        harmonic = len(items) / sum(1 / max(a, 1.0) for a, _ in items)
+        result[color] = (weighted + harmonic) / 2
+    return result
 
 
 def analyse_game(engine, game, depth=15, verbose=True):
@@ -65,10 +128,11 @@ def analyse_game(engine, game, depth=15, verbose=True):
         board.push(move)
         curr = engine.analyse_position(board, depth=depth)
 
+        before, after = clamp_cp(prev["cp"]), clamp_cp(curr["cp"])
         if mover_white:
-            cp_loss = max(0, prev["cp"] - curr["cp"])
+            cp_loss = max(0, before - after)
         else:
-            cp_loss = max(0, curr["cp"] - prev["cp"])
+            cp_loss = max(0, after - before)
 
         label = classify(cp_loss)
         best_alt = best_san if best_san != san_played else None
@@ -98,6 +162,7 @@ def analyse_game(engine, game, depth=15, verbose=True):
 
 
 def summarise(positions):
+    accuracies = game_accuracies(positions)
     summary = {}
     for color in ("White", "Black"):
         moves = [p for p in positions if p["color"] == color]
@@ -108,7 +173,7 @@ def summarise(positions):
         for p in moves:
             counts[p["label"]] = counts.get(p["label"], 0) + 1
         summary[color] = {
-            "accuracy": round(accuracy_from_acpl(acpl), 1),
+            "accuracy": round(accuracies.get(color, 0.0), 1),
             "acpl": round(acpl, 1),
             "counts": counts,
         }
@@ -144,10 +209,16 @@ def print_console_report(positions):
                   f"— lost {p['cp_loss']} cp [{p['label']}]")
 
 
-def generate_html_report(positions, game, output_path="game_review.html"):
-    """Writes a self-contained HTML file with a clickable move-by-move board viewer."""
+def generate_html_report(positions, game, output_path="game_review.html", username=None):
+    """Writes a self-contained HTML file with a clickable move-by-move board viewer.
+
+    If `username` is given and that player had the black pieces, the board is
+    drawn from Black's side so your own pieces are always at the bottom.
+    """
     summary = summarise(positions)
     headers = game.headers
+    black_name = headers.get("Black", "")
+    flip = bool(username) and black_name.strip().lower() == username.strip().lower()
 
     data = {
         "white": headers.get("White", "White"),
@@ -158,6 +229,7 @@ def generate_html_report(positions, game, output_path="game_review.html"):
         "positions": positions,
         "summary": summary,
         "colors": CLASS_COLORS,
+        "flip": flip,
     }
 
     html = _HTML_TEMPLATE.replace("__DATA__", json.dumps(data))
@@ -328,8 +400,10 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     left: 0;
     width: 100%;
     text-align: center;
-    font-size: 10px;
+    font-size: 9px;
     font-weight: 700;
+    letter-spacing: -0.4px;
+    white-space: nowrap;
     color: #333;
     z-index: 2;
   }
@@ -412,6 +486,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     padding: 12px 14px;
     min-height: 50px;
     font-size: 15px;
+    line-height: 1.4;
   }
   .caption .badge {
     display: inline-block;
@@ -426,6 +501,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     margin-top: 6px;
     font-size: 13px;
     color: var(--muted);
+    min-height: 1.4em;   /* keeps this line's space even when it's empty */
   }
   .controls {
     display: flex;
@@ -555,6 +631,9 @@ function squareToRC(sq) {
   return [8 - rank, file];
 }
 
+// When FLIP is true the board is shown from Black's side (Black at the bottom).
+const FLIP = !!DATA.flip;
+
 function renderBoard(pos) {
   const board = fenToBoard(pos.fen);
   const boardEl = document.getElementById('board');
@@ -562,8 +641,11 @@ function renderBoard(pos) {
   const lastFromRC = pos.from_sq ? squareToRC(pos.from_sq) : null;
   const lastToRC = pos.to_sq ? squareToRC(pos.to_sq) : null;
 
-  for (let r = 0; r < 8; r++) {
-    for (let c = 0; c < 8; c++) {
+  for (let vr = 0; vr < 8; vr++) {
+    for (let vc = 0; vc < 8; vc++) {
+      // vr/vc = position on screen; r/c = actual board square shown there
+      const r = FLIP ? 7 - vr : vr;
+      const c = FLIP ? 7 - vc : vc;
       const sq = document.createElement('div');
       const isLight = (r + c) % 2 === 0;
       sq.className = 'sq ' + (isLight ? 'light' : 'dark');
@@ -590,13 +672,13 @@ function renderBoard(pos) {
         badge.title = pos.label;
         sq.appendChild(badge);
       }
-      if (c === 0) {
+      if (vc === 0) {
         const lbl = document.createElement('span');
         lbl.className = 'coord rank-label';
         lbl.textContent = 8 - r;
         sq.appendChild(lbl);
       }
-      if (r === 7) {
+      if (vr === 7) {
         const lbl = document.createElement('span');
         lbl.className = 'coord file-label';
         lbl.textContent = FILES[c];
@@ -610,14 +692,34 @@ function renderBoard(pos) {
 function renderEval(pos) {
   const pct = 50 + 50 * Math.tanh(pos.cp / 350);
   const whitePct = Math.max(2, Math.min(98, pct));
-  document.getElementById('evalFill').style.height = whitePct + '%';
-  document.getElementById('evalLabel').textContent = pos.display;
+  const fill = document.getElementById('evalFill');
+  fill.style.height = whitePct + '%';
+  if (FLIP) {
+    // White's share grows from the top when Black is at the bottom
+    fill.style.top = '0';
+    fill.style.bottom = 'auto';
+  }
+
+  // Put the number at the end of the bar belonging to the side that's ahead,
+  // in a colour that shows up there: dark text on White's light fill,
+  // light text on Black's dark background.
+  const whiteAhead = pos.cp >= 0;
+  const whiteEndAtBottom = !FLIP;
+  const atBottom = whiteAhead ? whiteEndAtBottom : !whiteEndAtBottom;
+  const lbl = document.getElementById('evalLabel');
+  lbl.style.top = atBottom ? 'auto' : '2px';
+  lbl.style.bottom = atBottom ? '2px' : 'auto';
+  lbl.style.color = whiteAhead ? '#333' : '#f5f5f5';
+  // Short form so it fits the narrow bar: "Mate in 3" -> "M3", "+1.35" -> "1.4"
+  const m = /Mate in (-?\d+)/.exec(pos.display);
+  lbl.textContent = m ? 'M' + Math.abs(m[1]) : Math.abs(pos.cp / 100).toFixed(1);
+  lbl.title = pos.display;
 }
 
 function renderCaption(pos) {
   const cap = document.getElementById('caption');
   if (pos.ply === 0) {
-    cap.innerHTML = '<strong>Starting position</strong>';
+    cap.innerHTML = '<strong>Starting position</strong><div class="alt"></div>';
     return;
   }
   const dot = pos.color === 'White' ? (pos.move_number + '.') : (pos.move_number + '...');
@@ -626,9 +728,9 @@ function renderCaption(pos) {
     const color = DATA.colors[pos.label] || '#888';
     html += '<span class="badge" style="background:' + color + '">' + pos.label + '</span>';
   }
-  if (pos.best_alt) {
-    html += '<div class="alt">Best was ' + pos.best_alt + '</div>';
-  }
+  // Always add the second line (empty when there's no better move) so the
+  // box keeps the same height and nothing below it jumps.
+  html += '<div class="alt">' + (pos.best_alt ? 'Best was ' + pos.best_alt : '') + '</div>';
   cap.innerHTML = html;
 }
 
