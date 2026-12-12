@@ -245,7 +245,7 @@
   label.small { color: var(--muted); font-size: 13px; }
   .games { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; max-height: 360px; overflow-y: auto; }
   .game-row {
-    display: grid; grid-template-columns: 90px 1fr 60px 70px; gap: 8px; align-items: center;
+    display: grid; grid-template-columns: 90px 1fr 80px 50px 60px; gap: 8px; align-items: center;
     text-align: left; width: 100%; background: var(--panel-light); border: 1px solid transparent;
     color: var(--text); border-radius: 6px; padding: 8px 10px; font-size: 13px; cursor: pointer; font-family: inherit;
   }
@@ -256,6 +256,10 @@
   .res-Draw { color: var(--muted); font-weight: 700; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; border: 1px solid #000; vertical-align: -1px; }
   .dot.w { background: #f5f5f5; } .dot.b { background: #222; border-color: #777; }
+  .ratings { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; margin-top: 12px;
+    padding: 10px 12px; background: var(--bg); border-radius: 6px; font-size: 14px; }
+  .ratings .who { font-weight: 700; margin-right: 4px; }
+  .ratings .muted { color: var(--muted); font-size: 13px; }
   .options { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--panel-light); }
   .status { margin-top: 12px; font-size: 14px; color: var(--muted); min-height: 1.4em; }
   .status.error { color: #e06c6c; }
@@ -267,7 +271,7 @@
   @media (max-width: 700px) {
     body { padding: 12px; }
     .side-panel { width: 100%; }
-    .game-row { grid-template-columns: 74px 1fr 50px; }
+    .game-row { grid-template-columns: 74px 1fr 64px 40px; font-size: 12px; }
     .game-row .tc { display: none; }
   }
 </style>
@@ -307,10 +311,11 @@
     </div>
 
     <div id="srcUser">
-      <form class="row" id="userForm">
+      <form class="row" id="userForm" onsubmit="return false">
         <input type="text" id="username" placeholder="Username" autocomplete="off" spellcheck="false">
         <button class="btn primary" type="submit" id="btnLoad">Load games</button>
       </form>
+      <div class="ratings" id="ratings" hidden></div>
       <div class="games" id="games"></div>
     </div>
 
@@ -369,5 +374,24 @@
 </div>
 
 <script type="module" src="app.js"></script>
+<script>
+  // If app.js can't run (most often because the page was opened straight from
+  // disk), say so instead of leaving a page that silently does nothing.
+  (function () {
+    var msg = location.protocol === 'file:'
+      ? 'This page has to be opened through a web server, not from a file on disk. ' +
+        'Use the GitHub Pages link, or run "python -m http.server --directory docs" ' +
+        'and open http://localhost:8000'
+      : 'The app could not start. Try reloading the page (Ctrl+F5).';
+    function check() {
+      if (window.__appStarted) return;
+      var st = document.getElementById('status');
+      st.textContent = msg;
+      st.classList.add('error');
+    }
+    if (location.protocol === 'file:') check();
+    else window.addEventListener('load', function () { setTimeout(check, 1500); });
+  })();
+</script>
 </body>
 </html>

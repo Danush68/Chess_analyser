@@ -231,6 +231,8 @@ async function analyseGame(pgn, depth, onProgress) {
   return {
     white: headers.White || 'White',
     black: headers.Black || 'Black',
+    whiteElo: headers.WhiteElo && headers.WhiteElo !== '?' ? headers.WhiteElo : '',
+    blackElo: headers.BlackElo && headers.BlackElo !== '?' ? headers.BlackElo : '',
     result: headers.Result || '*',
     event: headers.Event || '',
     date: headers.Date || '',
@@ -262,8 +264,18 @@ async function getJson(url) {
   return resp.json();
 }
 
+async function fetchChessComStats(u) {
+  try {
+    const s = await getJson(`https://api.chess.com/pub/player/${u}/stats`);
+    const pick = (key, name) => s[key]?.last?.rating ? { name, rating: s[key].last.rating, best: s[key].best?.rating } : null;
+    return [pick('chess_rapid', 'Rapid'), pick('chess_blitz', 'Blitz'), pick('chess_bullet', 'Bullet'),
+            pick('chess_daily', 'Daily')].filter(Boolean);
+  } catch { return []; } // ratings are a bonus: never fail the game list over them
+}
+
 async function fetchChessCom(username) {
   const u = encodeURIComponent(username.toLowerCase());
+  const statsPromise = fetchChessComStats(u);
   const { archives = [] } = await getJson(`https://api.chess.com/pub/player/${u}/games/archives`);
   const games = [];
   for (const url of archives.slice().reverse()) {
@@ -282,15 +294,30 @@ async function fetchChessCom(username) {
         result: CHESSCOM_RESULTS[me?.result] || me?.result || '?',
         date: g.end_time ? new Date(g.end_time * 1000).toISOString().slice(0, 10) : '?',
         timeClass: g.time_class || '',
+        myRating: me?.rating || '',
+        oppRating: opp?.rating || '',
+        // Chess.com's own accuracy, only present if the game was reviewed there
+        siteAccuracy: g.accuracies ? { White: g.accuracies.white, Black: g.accuracies.black } : null,
       });
     }
     if (games.length >= GAME_LIST_LIMIT) break;
   }
-  return games.slice(0, GAME_LIST_LIMIT);
+  return { games: games.slice(0, GAME_LIST_LIMIT), ratings: await statsPromise, site: 'Chess.com' };
+}
+
+async function fetchLichessStats(u) {
+  try {
+    const p = (await getJson(`https://lichess.org/api/user/${u}`)).perfs || {};
+    return [['rapid', 'Rapid'], ['blitz', 'Blitz'], ['bullet', 'Bullet'], ['classical', 'Classical'],
+            ['correspondence', 'Correspondence']]
+      .filter(([k]) => p[k]?.games > 0)
+      .map(([k, name]) => ({ name, rating: p[k].rating + (p[k].prov ? '?' : '') }));
+  } catch { return []; }
 }
 
 async function fetchLichess(username) {
   const u = encodeURIComponent(username);
+  const statsPromise = fetchLichessStats(u);
   let resp;
   try {
     resp = await fetch(`https://lichess.org/api/games/user/${u}?max=${GAME_LIST_LIMIT}&pgnInJson=true&clocks=false&evals=false`,
@@ -304,7 +331,7 @@ async function fetchLichess(username) {
   const lines = (await resp.text()).split('\n').filter((l) => l.trim());
   const name = (p) => p?.user?.name || (p?.aiLevel ? 'Stockfish level ' + p.aiLevel : '?');
 
-  return lines.map((l) => JSON.parse(l))
+  const games = lines.map((l) => JSON.parse(l))
     .filter((g) => g.variant === 'standard' && g.pgn && !['aborted', 'noStart'].includes(g.status))
     .map((g) => {
       const isWhite = name(g.players.white).toLowerCase() === username.toLowerCase();
@@ -316,8 +343,12 @@ async function fetchLichess(username) {
         result: !g.winner ? 'Draw' : (g.winner === myColor ? 'Won' : 'Lost'),
         date: new Date(g.createdAt).toISOString().slice(0, 10),
         timeClass: g.speed || '',
+        myRating: (isWhite ? g.players.white : g.players.black).rating || '',
+        oppRating: (isWhite ? g.players.black : g.players.white).rating || '',
+        siteAccuracy: null,
       };
     });
+  return { games, ratings: await statsPromise, site: 'Lichess' };
 }
 
 // ---------------------------------------------------------------------------
@@ -349,12 +380,22 @@ function selectSource(src) {
   $('srcUser').hidden = src === 'pgn';
   $('srcPgn').hidden = src !== 'pgn';
   $('games').innerHTML = '';
+  $('ratings').hidden = true;
   $('username').value = recall('user-' + src);
   setStatus('');
 }
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function showRatings(username, ratings) {
+  const el = $('ratings');
+  if (!ratings.length) { el.hidden = true; return; }
+  el.innerHTML = `<span class="who">${escapeHtml(username)}</span>` + ratings.map((r) =>
+    `<span class="rating" title="${r.best ? 'Best: ' + escapeHtml(r.best) : ''}">` +
+    `<span class="muted">${escapeHtml(r.name)}</span> <strong>${escapeHtml(r.rating)}</strong></span>`).join('');
+  el.hidden = false;
 }
 
 async function loadGames(e) {
@@ -364,21 +405,26 @@ async function loadGames(e) {
   if (!username) { setStatus('Enter a username first.', true); return; }
   store('user-' + source, username);
   $('games').innerHTML = '';
+  $('ratings').hidden = true;
   setStatus('Fetching recent games…');
   setBusy(true);
   try {
-    const games = source === 'chesscom' ? await fetchChessCom(username) : await fetchLichess(username);
+    const { games, ratings, site } = source === 'chesscom' ? await fetchChessCom(username) : await fetchLichess(username);
+    showRatings(username, ratings);
     if (!games.length) { setStatus('No games found for that user.', true); return; }
     setStatus('Pick a game to analyse:');
     for (const g of games) {
       const btn = document.createElement('button');
       btn.className = 'game-row';
+      const opp = escapeHtml(g.opponent) + (g.oppRating ? ` <span class="muted">(${escapeHtml(g.oppRating)})</span>` : '');
       btn.innerHTML =
         `<span class="muted">${escapeHtml(g.date)}</span>` +
-        `<span><span class="dot ${g.color === 'White' ? 'w' : 'b'}"></span>vs ${escapeHtml(g.opponent)}</span>` +
+        `<span><span class="dot ${g.color === 'White' ? 'w' : 'b'}"></span>vs ${opp}</span>` +
+        `<span class="muted" title="Your rating in this game">${g.myRating ? 'You ' + escapeHtml(g.myRating) : ''}</span>` +
         `<span class="res-${escapeHtml(g.result)}">${escapeHtml(g.result)}</span>` +
         `<span class="muted tc">${escapeHtml(g.timeClass)}</span>`;
-      btn.onclick = () => startAnalysis(g.pgn, g.color === 'Black');
+      btn.onclick = () => startAnalysis(g.pgn, g.color === 'Black',
+        g.siteAccuracy ? { site, accuracy: g.siteAccuracy } : null);
       $('games').appendChild(btn);
     }
   } catch (err) {
@@ -396,7 +442,7 @@ function analysePastedPgn() {
   startAnalysis(pgn, !!me && black.toLowerCase() === me);
 }
 
-async function startAnalysis(pgn, flip) {
+async function startAnalysis(pgn, flip, siteInfo = null) {
   if (busy) return;
   setBusy(true);
   const depth = parseInt($('depth').value, 10);
@@ -411,6 +457,7 @@ async function startAnalysis(pgn, flip) {
     });
     console.log(`Analysis took ${((performance.now() - t0) / 1000).toFixed(1)}s`);
     setStatus('');
+    data.siteInfo = siteInfo;
     showReview(data, flip);
   } catch (err) {
     setStatus(err.message, true);
@@ -626,15 +673,19 @@ function buildSummary() {
       counts += '<div class="count-row"><span style="color:' + (DATA.colors[label] || '#ccc') + '">' +
         label + '</span><span>' + s.counts[label] + '</span></div>';
     }
+    const site = DATA.siteInfo;
+    const siteAcc = site && site.accuracy[color] != null
+      ? '<div class="acpl">' + escapeHtml(site.site) + ': ' + Number(site.accuracy[color]).toFixed(1) + '%</div>' : '';
     card.innerHTML = '<h3>' + color + '</h3><div class="accuracy">' + s.accuracy +
-      '% accuracy</div><div class="acpl">ACPL ' + s.acpl + '</div>' + counts;
+      '% accuracy</div>' + siteAcc + '<div class="acpl">ACPL ' + s.acpl + '</div>' + counts;
     el.appendChild(card);
   }
 }
 
 function buildHeader() {
-  $('headerInfo').innerHTML = '<strong>' + escapeHtml(DATA.white) + '</strong> <span class="vs">vs</span> <strong>' +
-    escapeHtml(DATA.black) + '</strong><br><span class="vs">' + escapeHtml(DATA.event) + ' ' +
+  const elo = (e) => (e ? ' <span class="vs">(' + escapeHtml(e) + ')</span>' : '');
+  $('headerInfo').innerHTML = '<strong>' + escapeHtml(DATA.white) + '</strong>' + elo(DATA.whiteElo) +
+    ' <span class="vs">vs</span> <strong>' + escapeHtml(DATA.black) + '</strong>' + elo(DATA.blackElo) + '<br><span class="vs">' + escapeHtml(DATA.event) + ' ' +
     escapeHtml(DATA.date) + ' &middot; ' + escapeHtml(DATA.result) + '</span>';
 }
 
@@ -662,3 +713,4 @@ document.addEventListener('keydown', (e) => {
 });
 
 selectSource('chesscom');
+window.__appStarted = true;
