@@ -11,24 +11,55 @@ const GAME_LIST_LIMIT = 20;
 // Move classification and accuracy (same rules as report.py)
 // ---------------------------------------------------------------------------
 
-const CLASSIFICATIONS = [
-  [10, 'Best', '#6f9a3d'],
-  [25, 'Excellent', '#4f9a94'],
-  [50, 'Good', '#6ba5c9'],
-  [100, 'Inaccuracy', '#e0c04a'],
-  [200, 'Mistake', '#e0912f'],
-  [Infinity, 'Blunder', '#d64545'],
-];
-const CLASS_COLORS = Object.fromEntries(CLASSIFICATIONS.map(([, l, c]) => [l, c]));
+// Move labels, in the order they're listed in the summary
+const LABEL_ORDER = ['Great', 'Book', 'Best', 'Excellent', 'Good', 'Inaccuracy', 'Mistake', 'Miss', 'Blunder'];
+const CLASS_COLORS = {
+  Great: '#5c8bb0', Book: '#a3825f', Best: '#6f9a3d', Excellent: '#4f9a94', Good: '#6ba5c9',
+  Inaccuracy: '#e0c04a', Mistake: '#e0912f', Miss: '#e0607a', Blunder: '#d64545',
+};
 const MATE_SCORE = 100000;
 const EVAL_CAP = 1000; // evals capped at +/-10 pawns; mates would wreck averages
 
-function classify(cpLoss) {
-  for (const [t, label] of CLASSIFICATIONS) if (cpLoss <= t) return label;
+// Expected-points cut-offs, as published by Chess.com: how much of a point
+// (1 = sure win, 0.5 = even, 0 = sure loss) a move gives away.
+const EP_LIMITS = [[0.02, 'Excellent'], [0.05, 'Good'], [0.10, 'Inaccuracy'], [0.20, 'Mistake'], [Infinity, 'Blunder']];
+const GREAT_GAP = 0.15;   // "only move": the 2nd-best move would lose at least this much
+const MISS_SETUP = 0.10;  // opponent's previous move gave away at least this much...
+const MISS_EDGE = 0.60;   // ...and left you clearly better (60%+ expected points)
+
+// Expected points for the side that moved (0..1), from White's eval in centipawns
+function expectedPoints(cp, moverWhite) {
+  const w = winPercent(cp) / 100;
+  return moverWhite ? w : 1 - w;
 }
-// "Best" is kept for the engine's own top move; a different move that is
-// just as good by the numbers is called "Excellent" instead.
-const bestLabel = (label, notEngineMove) => (label === 'Best' && notEngineMove ? 'Excellent' : label);
+
+/*
+ * Label one move. `parent` is the position before it (with the engine's best
+ * move `bm` and the 2nd-best line's eval `second`), `child` the position after.
+ * info: { moverWhite, uci, prevLoss, inBook, recapture }
+ */
+function labelMove(parent, child, info) {
+  const before = expectedPoints(parent.cp, info.moverWhite);
+  const after = expectedPoints(child.cp, info.moverWhite);
+  const loss = Math.max(0, before - after);
+  let label;
+  if (info.inBook) {
+    label = 'Book';
+  } else if (parent.bm && info.uci === parent.bm) {
+    label = 'Best';
+    // Great = the only good move: everything else would have cost a lot
+    if (parent.second != null && !info.recapture && after >= 0.3 &&
+        before - expectedPoints(parent.second, info.moverWhite) >= GREAT_GAP) label = 'Great';
+  } else {
+    label = EP_LIMITS.find(([limit]) => loss <= limit)[1];
+  }
+  // Miss = the opponent just went wrong, you were clearly better, and you let it slip
+  if ((label === 'Mistake' || label === 'Blunder') && info.prevLoss >= MISS_SETUP && before >= MISS_EDGE) {
+    label = 'Miss';
+  }
+  return { label, loss };
+}
+
 const clampCp = (cp) => Math.max(-EVAL_CAP, Math.min(EVAL_CAP, cp));
 
 function winPercent(cp) {
@@ -62,6 +93,7 @@ function gameAccuracies(positions) {
 
   const perSide = { White: [], Black: [] };
   for (let i = 0; i < nMoves; i++) {
+    if (positions[i + 1].label === 'Book') continue;   // opening theory isn't scored
     const whiteMoved = positions[i + 1].color === 'White';
     let before = wins[i], after = wins[i + 1];
     if (!whiteMoved) { before = 100 - before; after = 100 - after; }
@@ -85,8 +117,8 @@ function summarise(positions) {
     const moves = positions.filter((p) => p.color === color);
     if (!moves.length) continue;
     const acpl = moves.reduce((a, p) => a + p.cp_loss, 0) / moves.length;
-    const counts = {};
-    for (const p of moves) counts[p.label] = (counts[p.label] || 0) + 1;
+    const counts = Object.fromEntries(LABEL_ORDER.map((l) => [l, 0]));
+    for (const p of moves) if (p.label in counts) counts[p.label]++;
     summary[color] = {
       accuracy: Math.round((acc[color] || 0) * 10) / 10,
       acpl: Math.round(acpl * 10) / 10,
@@ -99,6 +131,20 @@ function summarise(positions) {
 // ---------------------------------------------------------------------------
 // Stockfish in a Web Worker (UCI protocol over postMessage)
 // ---------------------------------------------------------------------------
+
+// Turn a UCI "info ... score cp 35 ..." line into White's-view centipawns
+function parseScore(line, sign) {
+  const sc = line && / score (cp|mate) (-?\d+)/.exec(line);
+  if (!sc) return null;
+  const v = parseInt(sc[2], 10);
+  if (sc[1] === 'mate') {
+    if (v === 0) return { cp: -sign * MATE_SCORE, display: 'Checkmate' };   // side to move is mated
+    const whiteMate = v * sign;
+    return { cp: whiteMate > 0 ? MATE_SCORE : -MATE_SCORE, display: 'Mate in ' + whiteMate };
+  }
+  const cp = v * sign;
+  return { cp, display: (cp >= 0 ? '+' : '') + (cp / 100).toFixed(2) };
+}
 
 class Engine {
   constructor(path) {
@@ -125,15 +171,18 @@ class Engine {
 
   async init() {
     await this.waitFor((l) => l === 'uciok', 'uci');
-    await this.waitFor((l) => l === 'readyok', ['ucinewgame', 'isready']);
+    // two lines per position: the 2nd-best line tells us when a move was the only good one
+    await this.waitFor((l) => l === 'readyok', ['setoption name MultiPV value 2', 'ucinewgame', 'isready']);
   }
 
-  // Returns { bestMove (uci or null), cp (White's view), display }
+  // Returns { bestMove (uci or null), cp, display, second } — evals from White's view;
+  // `second` is the 2nd-best line's eval (null if there's only one legal move)
   async analyse(fen, depth) {
-    let last = null;
+    const lastByLine = {};
     const onInfo = (line) => {
-      if (line.startsWith('info') && / score /.test(line) &&
-          !/ multipv [2-9]/.test(line) && !/ (upper|lower)bound/.test(line)) last = line;
+      if (!line.startsWith('info') || !/ score /.test(line) || / (upper|lower)bound/.test(line)) return;
+      const n = / multipv (\d+)/.exec(line);
+      lastByLine[n ? n[1] : '1'] = line;
     };
     this.listeners.push(onInfo);
     const done = await this.waitFor((l) => l.startsWith('bestmove'),
@@ -143,19 +192,9 @@ class Engine {
     const bm = /^bestmove (\S+)/.exec(done);
     const bestMove = bm && bm[1] !== '(none)' ? bm[1] : null;
     const sign = fen.split(' ')[1] === 'w' ? 1 : -1; // engine scores are side-to-move
-    const sc = last && / score (cp|mate) (-?\d+)/.exec(last);
-
-    if (!sc) return { bestMove, cp: 0, display: '0.00' };
-    const v = parseInt(sc[2], 10);
-    if (sc[1] === 'mate') {
-      if (v === 0) { // side to move has been checkmated
-        return { bestMove, cp: -sign * MATE_SCORE, display: 'Checkmate' };
-      }
-      const whiteMate = v * sign;
-      return { bestMove, cp: whiteMate > 0 ? MATE_SCORE : -MATE_SCORE, display: 'Mate in ' + whiteMate };
-    }
-    const cp = v * sign;
-    return { bestMove, cp, display: (cp >= 0 ? '+' : '') + (cp / 100).toFixed(2) };
+    const main = parseScore(lastByLine['1'], sign) || { cp: 0, display: '0.00' };
+    const second = parseScore(lastByLine['2'], sign);
+    return { bestMove, cp: main.cp, display: main.display, second: second ? second.cp : null };
   }
 
   stop() { this.worker.terminate(); }
@@ -183,6 +222,27 @@ async function getEngine() {
 // Analysing a whole game
 // ---------------------------------------------------------------------------
 
+// Opening book (Lichess chess-openings, public domain): position hash -> name index
+let openingsPromise = null;
+function loadOpenings() {
+  if (!openingsPromise) {
+    openingsPromise = fetch('openings.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  }
+  return openingsPromise;
+}
+
+function fnv1a(s) {
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(s)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  return h.toString(16);
+}
+
+// Returns undefined if the position isn't in the book, else a name index (-1 = no name)
+function bookLookup(book, fen) {
+  if (!book) return undefined;
+  return book.pos[fnv1a(fen.split(' ').slice(0, 3).join(' '))];
+}
+
 function uciToSan(fen, uci) {
   if (!uci) return null;
   try {
@@ -202,22 +262,36 @@ async function analyseGame(pgn, depth, onProgress) {
   const moves = game.history({ verbose: true });
   if (!moves.length) throw new Error('That game has no moves.');
 
+  const book = await loadOpenings();
   const startFen = moves[0].before;
   let prev = await queueEval(startFen, depth);
   const positions = [{
     ply: 0, move_number: 0, color: null, san: null, fen: startFen,
     from_sq: null, to_sq: null, cp: prev.cp, display: prev.display,
-    cp_loss: 0, label: null, best_alt: null, bm: prev.bestMove,
+    cp_loss: 0, ep_loss: 0, label: null, best_alt: null, bm: prev.bestMove, second: prev.second,
+    in_book: !headers.FEN || bookLookup(book, startFen) !== undefined,
   }];
+  let opening = '';
   onProgress(0, moves.length);
 
   for (let i = 0; i < moves.length; i++) {
     const m = moves[i];
+    const parent = positions[i];
     const moverWhite = m.color === 'w';
     const curr = await queueEval(m.after, depth);
     const before = clampCp(prev.cp), after = clampCp(curr.cp);
     const cpLoss = Math.max(0, moverWhite ? before - after : after - before);
-    const bestSan = uciToSan(m.before, prev.bestMove);
+    const uci = m.from + m.to + (m.promotion || '');
+    const notTop = !!prev.bestMove && prev.bestMove !== uci;
+    const bestSan = notTop ? uciToSan(m.before, prev.bestMove) : null;
+
+    const bookIdx = parent.in_book ? bookLookup(book, m.after) : undefined;
+    if (bookIdx !== undefined && bookIdx >= 0) opening = book.names[bookIdx];
+    const { label, loss } = labelMove(parent, { cp: curr.cp }, {
+      moverWhite, uci, prevLoss: parent.ep_loss || 0,
+      inBook: bookIdx !== undefined,
+      recapture: !!(m.captured && parent.captured && parent.to_sq === m.to),
+    });
 
     positions.push({
       ply: i + 1,
@@ -227,13 +301,18 @@ async function analyseGame(pgn, depth, onProgress) {
       fen: m.after,
       from_sq: m.from,
       to_sq: m.to,
+      uci,
+      captured: !!m.captured,
       cp: curr.cp,
       display: curr.display,
+      second: curr.second,
       cp_loss: cpLoss,
-      label: bestLabel(classify(cpLoss), bestSan && bestSan !== m.san),
-      best_alt: bestSan && bestSan !== m.san ? bestSan : null,
-      best_uci: bestSan && bestSan !== m.san ? prev.bestMove : null,
+      ep_loss: loss,
+      label,
+      best_alt: bestSan,
+      best_uci: notTop ? prev.bestMove : null,
       bm: curr.bestMove,   // engine's best move from this position
+      in_book: bookIdx !== undefined,
     });
     prev = curr;
     onProgress(i + 1, moves.length);
@@ -247,9 +326,9 @@ async function analyseGame(pgn, depth, onProgress) {
     result: headers.Result || '*',
     event: headers.Event || '',
     date: headers.Date || '',
+    opening,
     positions,
     summary: summarise(positions),
-    colors: CLASS_COLORS,
   };
 }
 
@@ -485,7 +564,10 @@ async function startAnalysis(pgn, flip, siteInfo = null) {
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const PIECE_SETS = ['maestro', 'staunty', 'cardinal', 'california', 'cburnett'];
 let pieceSet = 'maestro';
-const LABEL_SYMBOLS = { Best: '✓', Excellent: '✓', Good: '✓', Inaccuracy: '?!', Mistake: '?', Blunder: '??' };
+const LABEL_SYMBOLS = {
+  Great: '!', Book: '≡', Best: '★', Excellent: '✓', Good: '✓',
+  Inaccuracy: '?!', Mistake: '?', Miss: '✕', Blunder: '??',
+};
 
 let DATA = null;
 let positions = [];
@@ -597,7 +679,7 @@ function renderBoard(pos) {
       if (isTo && pos.label) {
         const badge = document.createElement('span');
         badge.className = 'move-badge';
-        badge.style.background = DATA.colors[pos.label] || '#888';
+        badge.style.background = CLASS_COLORS[pos.label] || '#888';
         badge.textContent = LABEL_SYMBOLS[pos.label] || '';
         badge.title = pos.label;
         sq.appendChild(badge);
@@ -653,10 +735,10 @@ function renderCaption(pos) {
   const dot = pos.color === 'White' ? pos.move_number + '.' : pos.move_number + '...';
   let html = '<strong>' + dot + ' ' + escapeHtml(pos.san) + '</strong>';
   if (pos.label) {
-    html += '<span class="badge" style="background:' + (DATA.colors[pos.label] || '#888') + '">' + pos.label + '</span>';
+    html += '<span class="badge" style="background:' + (CLASS_COLORS[pos.label] || '#888') + '">' + pos.label + '</span>';
   }
   // Always add the second line (empty when not needed) so the box keeps its height
-  const alt = pos.pending ? 'Analysing…' : pos.best_alt ? 'Best was ' + escapeHtml(pos.best_alt) : '';
+  const alt = pos.pending ? 'Analysing…' : pos.best_alt && pos.label !== 'Book' ? 'Best was ' + escapeHtml(pos.best_alt) : '';
   html += '<div class="alt">' + alt + '</div>';
   cap.innerHTML = html;
 }
@@ -738,7 +820,7 @@ function markSvg(sq, color) {
 function renderDrawings() {
   const pos = current();
   let svg = '';
-  if (showBestArrow && pos && pos.best_uci) {
+  if (showBestArrow && pos && pos.best_uci && pos.label !== 'Book') {
     svg += arrowSvg(pos.best_uci.slice(0, 2), pos.best_uci.slice(2, 4), DRAW_COLORS.best, 0.75);
   }
   for (const m of drawings.marks) svg += markSvg(m.sq, m.color);
@@ -900,7 +982,8 @@ function playMove(from, to, promotion) {
     color: m.color === 'w' ? 'White' : 'Black',
     san: m.san, fen: m.after, from_sq: m.from, to_sq: m.to,
     uci: m.from + m.to + (m.promotion || ''),
-    cp: parent.cp, display: '…', cp_loss: 0, label: null,
+    captured: !!m.captured,
+    cp: parent.cp, display: '…', cp_loss: 0, ep_loss: 0, label: null,
     best_alt: null, best_uci: null, bm: null, pending: true,
   };
   variation.moves.push(pos);
@@ -914,13 +997,21 @@ async function evaluateVariationMove(parent, pos) {
   const depth = parseInt($('depth').value, 10) || 14;
   let res;
   try { res = await queueEval(pos.fen, depth); } catch { return; }
+  const book = parent.in_book ? await loadOpenings() : null;
   pos.cp = res.cp;
   pos.display = res.display;
   pos.bm = res.bestMove;
+  pos.second = res.second;
   const before = clampCp(parent.cp), after = clampCp(res.cp);
   pos.cp_loss = Math.max(0, pos.color === 'White' ? before - after : after - before);
+  pos.in_book = !!parent.in_book && bookLookup(book, pos.fen) !== undefined;
   const notTop = !!parent.bm && parent.bm !== pos.uci;
-  pos.label = bestLabel(classify(pos.cp_loss), notTop);
+  const { label, loss } = labelMove(parent, pos, {
+    moverWhite: pos.color === 'White', uci: pos.uci, prevLoss: parent.ep_loss || 0,
+    inBook: pos.in_book, recapture: !!(pos.captured && parent.captured && parent.to_sq === pos.to_sq),
+  });
+  pos.label = label;
+  pos.ep_loss = loss;
   if (notTop) {
     pos.best_uci = parent.bm;
     pos.best_alt = uciToSan(parent.fen, parent.bm);
@@ -940,7 +1031,7 @@ function renderVariation() {
   variation.moves.forEach((p, i) => {
     if (p.color === 'White') html += `<span class="movenum">${p.move_number}.</span>`;
     else if (i === 0) html += `<span class="movenum">${p.move_number}...</span>`;
-    const color = p.label && p.label !== 'Best' ? ` style="color:${DATA.colors[p.label]}"` : '';
+    const color = p.label && p.label !== 'Best' ? ` style="color:${CLASS_COLORS[p.label]}"` : '';
     const active = i + 1 === variation.at ? ' active' : '';
     html += `<span class="movesan${active}" data-var="${i + 1}"${color} title="${p.label || 'analysing…'}">${escapeHtml(p.san)}</span>`;
   });
@@ -1062,7 +1153,7 @@ function buildMoveList() {
     span.className = 'movesan';
     span.dataset.idx = i;
     span.textContent = p.san;
-    if (p.label && p.label !== 'Best') span.style.color = DATA.colors[p.label];
+    if (p.label && p.label !== 'Best') span.style.color = CLASS_COLORS[p.label];
     span.title = p.label || '';
     span.onclick = () => goTo(i);
     row.appendChild(span);
@@ -1071,24 +1162,26 @@ function buildMoveList() {
 
 function buildSummary() {
   const el = $('summary');
-  el.innerHTML = '';
-  for (const color of ['White', 'Black']) {
-    const s = DATA.summary[color];
-    if (!s) continue;
-    const card = document.createElement('div');
-    card.className = 'summary-card';
-    let counts = '';
-    for (const label in s.counts) {
-      counts += '<div class="count-row"><span style="color:' + (DATA.colors[label] || '#ccc') + '">' +
-        label + '</span><span>' + s.counts[label] + '</span></div>';
-    }
-    const site = DATA.siteInfo;
-    const siteAcc = site && site.accuracy[color] != null
-      ? '<div class="acpl">' + escapeHtml(site.site) + ': ' + Number(site.accuracy[color]).toFixed(1) + '%</div>' : '';
-    card.innerHTML = '<h3>' + color + '</h3><div class="accuracy">' + s.accuracy +
-      '% accuracy</div>' + siteAcc + '<div class="acpl">ACPL ' + s.acpl + '</div>' + counts;
-    el.appendChild(card);
+  const site = DATA.siteInfo;
+  const sides = ['White', 'Black'].filter((c) => DATA.summary[c]);
+  let html = '<table class="summary-table"><thead><tr><th></th>' +
+    sides.map((c) => `<th>${escapeHtml(c === 'White' ? DATA.white : DATA.black)}</th>`).join('') + '</tr></thead><tbody>';
+  html += '<tr class="acc-row"><td>Accuracy</td>' + sides.map((c) =>
+    `<td><span class="acc-box ${c === 'White' ? 'w' : 'b'}">${DATA.summary[c].accuracy}</span></td>`).join('') + '</tr>';
+  if (site) {
+    html += `<tr class="sub-row"><td>${escapeHtml(site.site)}</td>` + sides.map((c) =>
+      `<td>${site.accuracy[c] != null ? Number(site.accuracy[c]).toFixed(1) : '–'}</td>`).join('') + '</tr>';
   }
+  html += '<tr class="sub-row"><td>ACPL</td>' + sides.map((c) => `<td>${DATA.summary[c].acpl}</td>`).join('') + '</tr>';
+  for (const label of LABEL_ORDER) {
+    const color = CLASS_COLORS[label];
+    html += `<tr><td><span class="sym" style="background:${color}">${LABEL_SYMBOLS[label]}</span>${label}</td>` +
+      sides.map((c) => {
+        const n = (DATA.summary[c].counts || {})[label] || 0;
+        return `<td style="color:${n ? color : 'var(--muted)'}">${n}</td>`;
+      }).join('') + '</tr>';
+  }
+  el.innerHTML = html + '</tbody></table>';
 }
 
 function buildHeader() {
@@ -1097,7 +1190,8 @@ function buildHeader() {
     .filter((x) => x && !/^[?.*]+$/.test(x)).map(escapeHtml).join(' &middot; ');
   const elo = (e) => (e ? ' <span class="vs">(' + escapeHtml(e) + ')</span>' : '');
   $('headerInfo').innerHTML = '<strong>' + escapeHtml(DATA.white) + '</strong>' + elo(DATA.whiteElo) +
-    ' <span class="vs">vs</span> <strong>' + escapeHtml(DATA.black) + '</strong>' + elo(DATA.blackElo) + '<br><span class="vs">' + meta + '</span>';
+    ' <span class="vs">vs</span> <strong>' + escapeHtml(DATA.black) + '</strong>' + elo(DATA.blackElo) + '<br><span class="vs">' + meta + '</span>' +
+    (DATA.opening ? '<br><span class="vs opening">' + escapeHtml(DATA.opening) + '</span>' : '');
 }
 
 // ---------------------------------------------------------------------------
