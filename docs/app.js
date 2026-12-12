@@ -472,7 +472,8 @@ async function startAnalysis(pgn, flip, siteInfo = null) {
 // ---------------------------------------------------------------------------
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
-const SVG_NS = 'http://www.w3.org/2000/svg';
+const PIECE_SETS = ['maestro', 'staunty', 'cardinal', 'california', 'cburnett'];
+let pieceSet = 'maestro';
 const LABEL_SYMBOLS = { Best: '✓', Excellent: '✓', Good: '✓', Inaccuracy: '?!', Mistake: '?', Blunder: '??' };
 
 let DATA = null;
@@ -536,13 +537,12 @@ function renderBoard(pos) {
 
       const piece = board[r][c];
       if (piece) {
-        const svg = document.createElementNS(SVG_NS, 'svg');
-        svg.setAttribute('viewBox', '0 0 45 45');
-        svg.setAttribute('class', 'piece-svg');
-        const use = document.createElementNS(SVG_NS, 'use');
-        use.setAttribute('href', '#' + (piece === piece.toUpperCase() ? 'w' : 'b') + piece.toLowerCase());
-        svg.appendChild(use);
-        sq.appendChild(svg);
+        const img = document.createElement('img');
+        img.className = 'piece-svg';
+        img.draggable = false;
+        img.alt = '';
+        img.src = `pieces/${pieceSet}/${piece === piece.toUpperCase() ? 'w' : 'b'}${piece.toUpperCase()}.svg`;
+        sq.appendChild(img);
       }
       if (isTo && pos.label) {
         const badge = document.createElement('span');
@@ -683,10 +683,12 @@ function buildSummary() {
 }
 
 function buildHeader() {
+  // PGNs without these headers use '?', '????.??.??' and '*' as placeholders: hide them
+  const meta = [DATA.event, DATA.date, DATA.result]
+    .filter((x) => x && !/^[?.*]+$/.test(x)).map(escapeHtml).join(' &middot; ');
   const elo = (e) => (e ? ' <span class="vs">(' + escapeHtml(e) + ')</span>' : '');
   $('headerInfo').innerHTML = '<strong>' + escapeHtml(DATA.white) + '</strong>' + elo(DATA.whiteElo) +
-    ' <span class="vs">vs</span> <strong>' + escapeHtml(DATA.black) + '</strong>' + elo(DATA.blackElo) + '<br><span class="vs">' + escapeHtml(DATA.event) + ' ' +
-    escapeHtml(DATA.date) + ' &middot; ' + escapeHtml(DATA.result) + '</span>';
+    ' <span class="vs">vs</span> <strong>' + escapeHtml(DATA.black) + '</strong>' + elo(DATA.blackElo) + '<br><span class="vs">' + meta + '</span>';
 }
 
 // ---------------------------------------------------------------------------
@@ -701,7 +703,18 @@ $('btnFirst').onclick = () => goTo(0);
 $('btnPrev').onclick = () => goTo(idx - 1);
 $('btnNext').onclick = () => goTo(idx + 1);
 $('btnLast').onclick = () => goTo(positions.length - 1);
+$('pieceSet').onchange = () => {
+  pieceSet = $('pieceSet').value;
+  store('pieceSet', pieceSet);
+  if (DATA) update();
+};
+{
+  const saved = recall('pieceSet');
+  if (PIECE_SETS.includes(saved)) pieceSet = saved;
+  $('pieceSet').value = pieceSet;
+}
 $('btnFlip').onclick = () => { FLIP = !FLIP; update(); };
+
 
 document.addEventListener('keydown', (e) => {
   if (!DATA || e.target.matches('input, textarea, select')) return;
