@@ -26,6 +26,9 @@ const EVAL_CAP = 1000; // evals capped at +/-10 pawns; mates would wreck average
 function classify(cpLoss) {
   for (const [t, label] of CLASSIFICATIONS) if (cpLoss <= t) return label;
 }
+// "Best" is kept for the engine's own top move; a different move that is
+// just as good by the numbers is called "Excellent" instead.
+const bestLabel = (label, notEngineMove) => (label === 'Best' && notEngineMove ? 'Excellent' : label);
 const clampCp = (cp) => Math.max(-EVAL_CAP, Math.min(EVAL_CAP, cp));
 
 function winPercent(cp) {
@@ -159,6 +162,15 @@ class Engine {
 }
 
 let engine = null;
+let engineChain = Promise.resolve();
+
+// Runs engine jobs one at a time (game analysis, then any moves you try)
+function queueEval(fen, depth) {
+  const job = engineChain.then(async () => (await getEngine()).analyse(fen, depth));
+  engineChain = job.catch(() => {});
+  return job;
+}
+
 async function getEngine() {
   if (!engine) {
     engine = new Engine(ENGINE_PATH);
@@ -190,22 +202,19 @@ async function analyseGame(pgn, depth, onProgress) {
   const moves = game.history({ verbose: true });
   if (!moves.length) throw new Error('That game has no moves.');
 
-  const eng = await getEngine();
-  eng.worker.postMessage('ucinewgame');
-
   const startFen = moves[0].before;
-  let prev = await eng.analyse(startFen, depth);
+  let prev = await queueEval(startFen, depth);
   const positions = [{
     ply: 0, move_number: 0, color: null, san: null, fen: startFen,
     from_sq: null, to_sq: null, cp: prev.cp, display: prev.display,
-    cp_loss: 0, label: null, best_alt: null,
+    cp_loss: 0, label: null, best_alt: null, bm: prev.bestMove,
   }];
   onProgress(0, moves.length);
 
   for (let i = 0; i < moves.length; i++) {
     const m = moves[i];
     const moverWhite = m.color === 'w';
-    const curr = await eng.analyse(m.after, depth);
+    const curr = await queueEval(m.after, depth);
     const before = clampCp(prev.cp), after = clampCp(curr.cp);
     const cpLoss = Math.max(0, moverWhite ? before - after : after - before);
     const bestSan = uciToSan(m.before, prev.bestMove);
@@ -221,9 +230,10 @@ async function analyseGame(pgn, depth, onProgress) {
       cp: curr.cp,
       display: curr.display,
       cp_loss: cpLoss,
-      label: classify(cpLoss),
+      label: bestLabel(classify(cpLoss), bestSan && bestSan !== m.san),
       best_alt: bestSan && bestSan !== m.san ? bestSan : null,
       best_uci: bestSan && bestSan !== m.san ? prev.bestMove : null,
+      bm: curr.bestMove,   // engine's best move from this position
     });
     prev = curr;
     onProgress(i + 1, moves.length);
@@ -482,18 +492,35 @@ let positions = [];
 let idx = 0;
 let FLIP = false;
 
-function showReview(data, flip) {
+function showReview(data, flip, view = null) {
   DATA = data;
   positions = data.positions;
   FLIP = flip;
   idx = 0;
+  variation = null;
+  selected = null;
   drawings = { arrows: [], marks: [] };
+  if (view) {
+    // restoring after a page refresh
+    idx = Math.max(0, Math.min(positions.length - 1, view.idx | 0));
+    const v = view.variation;
+    if (v && Array.isArray(v.moves) && v.moves.length && v.base >= 0 && v.base < positions.length) {
+      variation = { base: v.base, moves: v.moves, at: Math.max(0, Math.min(v.moves.length, v.at | 0)) };
+      idx = v.base;
+      // finish any moves that were still being analysed when the page closed
+      variation.moves.forEach((p, i) => p.pending &&
+        evaluateVariationMove(i === 0 ? positions[v.base] : variation.moves[i - 1], p));
+    }
+  } else {
+    store('lastReview', JSON.stringify(data));
+  }
   $('setup').hidden = true;
   $('viewer').hidden = false;
   $('btnNew').hidden = false;
   buildHeader();
   buildMoveList();
   buildSummary();
+  renderVariation();
   update();
   window.scrollTo(0, 0);
 }
@@ -503,6 +530,23 @@ function backToSetup() {
   $('setup').hidden = false;
   $('btnNew').hidden = true;
   DATA = null;
+  variation = null;
+  try { localStorage.removeItem('lastReview'); localStorage.removeItem('lastReviewView'); } catch {}
+}
+
+// Remember where you are, so a refresh brings you back to the same spot
+function saveView() {
+  if (!DATA) return;
+  store('lastReviewView', JSON.stringify({ idx, flip: FLIP, variation }));
+}
+
+function restoreLastReview() {
+  try {
+    const data = JSON.parse(recall('lastReview') || 'null');
+    if (!data || !Array.isArray(data.positions) || !data.positions.length) return;
+    const view = JSON.parse(recall('lastReviewView') || '{}');
+    showReview(data, !!view.flip, view);
+  } catch { /* saved data unreadable: just show the start page */ }
 }
 
 function fenToBoard(fen) {
@@ -526,14 +570,17 @@ function renderBoard(pos) {
   boardEl.innerHTML = '';
   const fromRC = pos.from_sq ? squareToRC(pos.from_sq) : null;
   const toRC = pos.to_sq ? squareToRC(pos.to_sq) : null;
+  const targets = new Set(selected ? legalMovesFrom(selected).map((m) => m.to) : []);
 
   for (let vr = 0; vr < 8; vr++) {
     for (let vc = 0; vc < 8; vc++) {
       // vr/vc = position on screen; r/c = actual board square shown there
       const r = FLIP ? 7 - vr : vr;
       const c = FLIP ? 7 - vc : vc;
+      const name = FILES[c] + (8 - r);
       const sq = document.createElement('div');
       sq.className = 'sq ' + ((r + c) % 2 === 0 ? 'light' : 'dark');
+      if (name === selected) sq.classList.add('selected');
       const isTo = toRC && r === toRC[0] && c === toRC[1];
       if ((fromRC && r === fromRC[0] && c === fromRC[1]) || isTo) sq.classList.add('lastmove');
 
@@ -544,6 +591,7 @@ function renderBoard(pos) {
         img.draggable = false;
         img.alt = '';
         img.src = `pieces/${pieceSet}/${piece === piece.toUpperCase() ? 'w' : 'b'}${piece.toUpperCase()}.svg`;
+        if (pieceDrag && pieceDrag.ghost && pieceDrag.from === name) img.classList.add('drag-src');
         sq.appendChild(img);
       }
       if (isTo && pos.label) {
@@ -565,6 +613,11 @@ function renderBoard(pos) {
         lbl.className = 'coord file-label';
         lbl.textContent = FILES[c];
         sq.appendChild(lbl);
+      }
+      if (targets.has(name)) {
+        const hint = document.createElement('span');
+        hint.className = piece ? 'capture-hint' : 'move-hint';
+        sq.appendChild(hint);
       }
       boardEl.appendChild(sq);
     }
@@ -603,7 +656,8 @@ function renderCaption(pos) {
     html += '<span class="badge" style="background:' + (DATA.colors[pos.label] || '#888') + '">' + pos.label + '</span>';
   }
   // Always add the second line (empty when not needed) so the box keeps its height
-  html += '<div class="alt">' + (pos.best_alt ? 'Best was ' + escapeHtml(pos.best_alt) : '') + '</div>';
+  const alt = pos.pending ? 'Analysing…' : pos.best_alt ? 'Best was ' + escapeHtml(pos.best_alt) : '';
+  html += '<div class="alt">' + alt + '</div>';
   cap.innerHTML = html;
 }
 
@@ -682,7 +736,7 @@ function markSvg(sq, color) {
 }
 
 function renderDrawings() {
-  const pos = positions[idx];
+  const pos = current();
   let svg = '';
   if (showBestArrow && pos && pos.best_uci) {
     svg += arrowSvg(pos.best_uci.slice(0, 2), pos.best_uci.slice(2, 4), DRAW_COLORS.best, 0.75);
@@ -709,15 +763,7 @@ function setupDrawing() {
   const holder = $('boardHolder');
   holder.addEventListener('contextmenu', (e) => e.preventDefault());
   holder.addEventListener('mousedown', (e) => {
-    if (!DATA) return;
-    if (e.button === 0) {                         // left click clears
-      if (drawings.arrows.length || drawings.marks.length) {
-        drawings = { arrows: [], marks: [] };
-        renderDrawings();
-      }
-      return;
-    }
-    if (e.button !== 2) return;
+    if (!DATA || e.button !== 2) return;   // left button is handled by setupMoving()
     dragFrom = squareAt(e.clientX, e.clientY);
     dragPreview = null;
   });
@@ -753,20 +799,249 @@ function setBestArrow(on) {
 }
 
 function update() {
-  const pos = positions[idx];
+  const pos = current();
   renderBoard(pos);
   renderDrawings();
   renderEval(pos);
   renderCaption(pos);
   highlightMove();
+  saveView();
 }
 
+function resetBoardExtras() {
+  drawings = { arrows: [], marks: [] };
+  selected = null;
+  hidePromotion();
+}
+
+// Jump to a move of the real game (leaves any variation you were trying)
 function goTo(i) {
   const next = Math.max(0, Math.min(positions.length - 1, i));
-  if (next !== idx) drawings = { arrows: [], marks: [] };
+  if (next !== idx || variation) resetBoardExtras();
+  if (variation) { variation = null; renderVariation(); }
   idx = next;
   update();
 }
+
+function setVarAt(at) {
+  at = Math.max(0, Math.min(variation.moves.length, at));
+  if (at !== variation.at) resetBoardExtras();
+  variation.at = at;
+  renderVariation();
+  update();
+}
+
+function navStep(delta) {
+  if (!variation) return goTo(idx + delta);
+  if (delta < 0 && variation.at === 0) return goTo(variation.base - 1);
+  setVarAt(variation.at + delta);
+}
+const navFirst = () => (variation ? setVarAt(0) : goTo(0));
+const navLast = () => (variation ? setVarAt(variation.moves.length) : goTo(positions.length - 1));
+const exitVariation = () => variation && goTo(variation.base);
+
+// ---------------------------------------------------------------------------
+// Trying your own moves (one variation at a time)
+// ---------------------------------------------------------------------------
+
+let variation = null;   // { base: index in the game, moves: [positions], at: 0..moves.length }
+let selected = null;    // square of the piece you picked up, e.g. 'g1'
+let pieceDrag = null;   // { from, ghost, wasSelected, x, y } while dragging a piece
+let pendingPromo = null;
+
+// The position on the board right now (game or variation)
+function current() {
+  if (variation && variation.at > 0) return variation.moves[variation.at - 1];
+  return positions[variation ? variation.base : idx];
+}
+
+function legalMovesFrom(sq) {
+  try { return new Chess(current().fen).moves({ square: sq, verbose: true }); } catch { return []; }
+}
+
+function canMovePiece(sq) {
+  try {
+    const b = new Chess(current().fen);
+    const p = b.get(sq);
+    return !!p && p.color === b.turn() && !b.isGameOver();
+  } catch { return false; }
+}
+
+// Returns true if from->to is legal (move made, or promotion picker shown)
+function tryMove(from, to) {
+  const legal = legalMovesFrom(from).filter((m) => m.to === to);
+  if (!legal.length) return false;
+  if (legal.some((m) => m.promotion)) showPromotion(from, to);
+  else playMove(from, to);
+  return true;
+}
+
+function playMove(from, to, promotion) {
+  const parent = current();
+  let m;
+  try { m = new Chess(parent.fen).move({ from, to, promotion }); } catch { return; }
+  resetBoardExtras();
+
+  // Same move as your line, or as the game? Then just step forward.
+  if (variation && variation.moves[variation.at] && variation.moves[variation.at].san === m.san) {
+    return setVarAt(variation.at + 1);
+  }
+  if (!variation || variation.at === 0) {
+    const base = variation ? variation.base : idx;
+    if (positions[base + 1] && positions[base + 1].san === m.san) return goTo(base + 1);
+    if (!variation) variation = { base: idx, moves: [], at: 0 };
+  }
+
+  // A new move: anything after this point in the old variation is replaced
+  variation.moves = variation.moves.slice(0, variation.at);
+  const pos = {
+    ply: parent.ply + 1,
+    move_number: parseInt(m.before.split(' ')[5], 10),
+    color: m.color === 'w' ? 'White' : 'Black',
+    san: m.san, fen: m.after, from_sq: m.from, to_sq: m.to,
+    uci: m.from + m.to + (m.promotion || ''),
+    cp: parent.cp, display: '…', cp_loss: 0, label: null,
+    best_alt: null, best_uci: null, bm: null, pending: true,
+  };
+  variation.moves.push(pos);
+  variation.at = variation.moves.length;
+  renderVariation();
+  update();
+  evaluateVariationMove(parent, pos);
+}
+
+async function evaluateVariationMove(parent, pos) {
+  const depth = parseInt($('depth').value, 10) || 14;
+  let res;
+  try { res = await queueEval(pos.fen, depth); } catch { return; }
+  pos.cp = res.cp;
+  pos.display = res.display;
+  pos.bm = res.bestMove;
+  const before = clampCp(parent.cp), after = clampCp(res.cp);
+  pos.cp_loss = Math.max(0, pos.color === 'White' ? before - after : after - before);
+  const notTop = !!parent.bm && parent.bm !== pos.uci;
+  pos.label = bestLabel(classify(pos.cp_loss), notTop);
+  if (notTop) {
+    pos.best_uci = parent.bm;
+    pos.best_alt = uciToSan(parent.fen, parent.bm);
+  }
+  pos.pending = false;
+  if (!DATA || !variation || !variation.moves.includes(pos)) return;  // left that line meanwhile
+  renderVariation();
+  if (current() === pos) update(); else saveView();
+}
+
+function renderVariation() {
+  const box = $('varBox');
+  if (!variation) { box.hidden = true; return; }
+  box.hidden = false;
+  let html = '<div class="var-head"><span>Your line</span>' +
+    '<button class="btn small" id="btnExitVar" title="Back to the game (Esc)">Back to game</button></div><div class="var-moves">';
+  variation.moves.forEach((p, i) => {
+    if (p.color === 'White') html += `<span class="movenum">${p.move_number}.</span>`;
+    else if (i === 0) html += `<span class="movenum">${p.move_number}...</span>`;
+    const color = p.label && p.label !== 'Best' ? ` style="color:${DATA.colors[p.label]}"` : '';
+    const active = i + 1 === variation.at ? ' active' : '';
+    html += `<span class="movesan${active}" data-var="${i + 1}"${color} title="${p.label || 'analysing…'}">${escapeHtml(p.san)}</span>`;
+  });
+  html += '</div>';
+  box.innerHTML = html;
+  $('btnExitVar').onclick = exitVariation;
+  for (const el of box.querySelectorAll('[data-var]')) el.onclick = () => setVarAt(parseInt(el.dataset.var, 10));
+}
+
+// --- promotion picker ---
+function showPromotion(from, to) {
+  pendingPromo = { from, to };
+  const color = current().fen.split(' ')[1];
+  const box = $('promo');
+  box.innerHTML = ['q', 'r', 'b', 'n'].map((p) =>
+    `<button data-p="${p}" title="${{ q: 'Queen', r: 'Rook', b: 'Bishop', n: 'Knight' }[p]}">` +
+    `<img src="pieces/${pieceSet}/${color}${p.toUpperCase()}.svg" alt="${p}"></button>`).join('') +
+    '<button class="cancel" data-p="" title="Cancel (Esc)">✕</button>';
+  for (const b of box.querySelectorAll('button')) {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const p = b.dataset.p;
+      const mv = pendingPromo;
+      hidePromotion();
+      if (p && mv) playMove(mv.from, mv.to, p);
+      else update();
+    };
+  }
+  box.hidden = false;
+}
+
+function hidePromotion() {
+  pendingPromo = null;
+  const box = $('promo');
+  if (box) box.hidden = true;
+}
+
+// --- click-to-move and drag-and-drop (mouse, pen and touch) ---
+function pieceImageAt(sq) {
+  const b = new Chess(current().fen).get(sq);
+  return b ? `pieces/${pieceSet}/${b.color}${b.type.toUpperCase()}.svg` : null;
+}
+
+function setupMoving() {
+  const holder = $('boardHolder');
+
+  holder.addEventListener('pointerdown', (e) => {
+    if (!DATA || e.button !== 0 || pendingPromo) return;
+    if (drawings.arrows.length || drawings.marks.length) {   // left click clears drawings
+      drawings = { arrows: [], marks: [] };
+      renderDrawings();
+    }
+    const sq = squareAt(e.clientX, e.clientY);
+    if (!sq) return;
+    if (selected && selected !== sq && tryMove(selected, sq)) return;
+    if (canMovePiece(sq)) {
+      pieceDrag = { from: sq, ghost: null, wasSelected: selected === sq, x: e.clientX, y: e.clientY };
+      selected = sq;
+      try { holder.setPointerCapture(e.pointerId); } catch {}
+      e.preventDefault();
+    } else {
+      selected = null;
+    }
+    renderBoard(current());
+  });
+
+  holder.addEventListener('pointermove', (e) => {
+    if (!pieceDrag) return;
+    if (!pieceDrag.ghost) {
+      if (Math.hypot(e.clientX - pieceDrag.x, e.clientY - pieceDrag.y) < 5) return;
+      const ghost = document.createElement('img');
+      ghost.className = 'drag-ghost';
+      ghost.src = pieceImageAt(pieceDrag.from);
+      const size = $('drawLayer').getBoundingClientRect().width / 8;
+      ghost.style.width = ghost.style.height = size + 'px';
+      document.body.appendChild(ghost);
+      pieceDrag.ghost = ghost;
+      renderBoard(current());   // fade the piece left behind
+    }
+    pieceDrag.ghost.style.left = e.clientX + 'px';
+    pieceDrag.ghost.style.top = e.clientY + 'px';
+  });
+
+  const endDrag = (e) => {
+    if (!pieceDrag) return;
+    const drag = pieceDrag;
+    pieceDrag = null;
+    if (drag.ghost) {
+      drag.ghost.remove();
+      const target = e.type === 'pointerup' ? squareAt(e.clientX, e.clientY) : null;
+      if (target && target !== drag.from && tryMove(drag.from, target)) return;
+    } else if (drag.wasSelected) {
+      selected = null;   // clicking the selected piece again puts it down
+    }
+    renderBoard(current());
+  };
+  holder.addEventListener('pointerup', endDrag);
+  holder.addEventListener('pointercancel', endDrag);
+}
+
+
 
 function buildMoveList() {
   const el = $('moveList');
@@ -833,10 +1108,10 @@ for (const t of document.querySelectorAll('.tab')) t.onclick = () => !busy && se
 $('userForm').onsubmit = loadGames;
 $('btnPgn').onclick = analysePastedPgn;
 $('btnNew').onclick = backToSetup;
-$('btnFirst').onclick = () => goTo(0);
-$('btnPrev').onclick = () => goTo(idx - 1);
-$('btnNext').onclick = () => goTo(idx + 1);
-$('btnLast').onclick = () => goTo(positions.length - 1);
+$('btnFirst').onclick = navFirst;
+$('btnPrev').onclick = () => navStep(-1);
+$('btnNext').onclick = () => navStep(1);
+$('btnLast').onclick = navLast;
 $('pieceSet').onchange = () => {
   pieceSet = $('pieceSet').value;
   store('pieceSet', pieceSet);
@@ -848,19 +1123,26 @@ $('pieceSet').onchange = () => {
   $('pieceSet').value = pieceSet;
 }
 setupDrawing();
+setupMoving();
 $('btnBestArrow').onclick = () => setBestArrow(!showBestArrow);
 setBestArrow(recall('bestArrow') !== '0');
 $('btnFlip').onclick = () => { FLIP = !FLIP; update(); };
 
 document.addEventListener('keydown', (e) => {
   if (!DATA || e.target.matches('input, textarea, select')) return;
-  if (e.key === 'ArrowLeft') { goTo(idx - 1); e.preventDefault(); }
-  if (e.key === 'ArrowRight') { goTo(idx + 1); e.preventDefault(); }
-  if (e.key === 'Home') { goTo(0); e.preventDefault(); }
-  if (e.key === 'End') { goTo(positions.length - 1); e.preventDefault(); }
+  if (e.key === 'ArrowLeft') { navStep(-1); e.preventDefault(); }
+  if (e.key === 'ArrowRight') { navStep(1); e.preventDefault(); }
+  if (e.key === 'Home') { navFirst(); e.preventDefault(); }
+  if (e.key === 'End') { navLast(); e.preventDefault(); }
+  if (e.key === 'Escape') {
+    if (pendingPromo) { hidePromotion(); update(); }
+    else if (selected) { selected = null; renderBoard(current()); }
+    else exitVariation();
+  }
   if (e.key === 'f' || e.key === 'F') { FLIP = !FLIP; update(); }
   if (e.key === 'b' || e.key === 'B') setBestArrow(!showBestArrow);
 });
 
 selectSource('chesscom');
+restoreLastReview();
 window.__appStarted = true;
