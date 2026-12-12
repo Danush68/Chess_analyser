@@ -65,6 +65,18 @@
     color: #333;
     z-index: 2;
   }
+  .board-holder { position: relative; }
+  .draw-layer {
+    position: absolute;
+    inset: 10px;                 /* inside the board's 10px border */
+    width: calc(100% - 20px);
+    height: calc(100% - 20px);
+    pointer-events: none;
+    z-index: 5;
+  }
+  .board-holder .board { user-select: none; -webkit-user-select: none; }
+  .controls button.on { color: var(--accent); }
+  .draw-hint { color: var(--muted); font-size: 12px; margin-top: -4px; }
   .board {
     display: grid;
     grid-template-columns: repeat(8, var(--sq));
@@ -341,7 +353,10 @@
           <div class="eval-fill" id="evalFill"></div>
           <div class="eval-label" id="evalLabel">0.0</div>
         </div>
-        <div class="board" id="board"></div>
+        <div class="board-holder" id="boardHolder">
+          <div class="board" id="board"></div>
+          <svg class="draw-layer" id="drawLayer" viewBox="0 0 8 8" aria-hidden="true"></svg>
+        </div>
       </div>
 
       <div class="side-panel">
@@ -353,7 +368,9 @@
           <button id="btnNext" title="Next (&rarr;)">&#8250;</button>
           <button id="btnLast" title="Last (End)">&#187;</button>
           <button id="btnFlip" title="Flip board (F)">&#8645;</button>
+          <button id="btnBestArrow" class="on" title="Show the engine's best move as an arrow (B)">&#10140;</button>
         </div>
+        <div class="draw-hint">Right-click + drag to draw arrows, right-click a square to mark it (Shift = blue, Ctrl = red). The green arrow is the engine's best move.. Left-click clears.</div>
         <div class="movelist" id="moveList"></div>
         <div class="summary" id="summary"></div>
       </div>

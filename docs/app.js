@@ -223,6 +223,7 @@ async function analyseGame(pgn, depth, onProgress) {
       cp_loss: cpLoss,
       label: classify(cpLoss),
       best_alt: bestSan && bestSan !== m.san ? bestSan : null,
+      best_uci: bestSan && bestSan !== m.san ? prev.bestMove : null,
     });
     prev = curr;
     onProgress(i + 1, moves.length);
@@ -486,6 +487,7 @@ function showReview(data, flip) {
   positions = data.positions;
   FLIP = flip;
   idx = 0;
+  drawings = { arrows: [], marks: [] };
   $('setup').hidden = true;
   $('viewer').hidden = false;
   $('btnNew').hidden = false;
@@ -621,16 +623,148 @@ function highlightMove() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Arrows and square marks (right-click), plus the best-move arrow
+// ---------------------------------------------------------------------------
+
+const DRAW_COLORS = { default: '#f0a030', shift: '#3d8fd6', ctrl: '#e04848', best: '#6fbf3f' };
+let drawings = { arrows: [], marks: [] };   // squares stored as names, e.g. 'e2'
+let showBestArrow = true;
+let dragFrom = null;      // square where the right-button drag started
+let dragPreview = null;   // square under the mouse while dragging
+
+function drawColor(e) {
+  return e.ctrlKey || e.metaKey ? DRAW_COLORS.ctrl : e.shiftKey ? DRAW_COLORS.shift : DRAW_COLORS.default;
+}
+
+// Screen point -> board square name (respects board flip)
+function squareAt(clientX, clientY) {
+  const r = $('drawLayer').getBoundingClientRect();
+  const vc = Math.floor(((clientX - r.left) / r.width) * 8);
+  const vr = Math.floor(((clientY - r.top) / r.height) * 8);
+  if (vc < 0 || vc > 7 || vr < 0 || vr > 7) return null;
+  const c = FLIP ? 7 - vc : vc;
+  const row = FLIP ? 7 - vr : vr;
+  return FILES[c] + (8 - row);
+}
+
+// Square name -> centre in the 8x8 draw-layer coordinates
+function squareCentre(sq) {
+  const c = FILES.indexOf(sq[0]);
+  const row = 8 - parseInt(sq[1], 10);
+  const vc = FLIP ? 7 - c : c;
+  const vr = FLIP ? 7 - row : row;
+  return [vc + 0.5, vr + 0.5];
+}
+
+function arrowSvg(from, to, color, opacity) {
+  const [x1, y1] = squareCentre(from);
+  const [x2, y2] = squareCentre(to);
+  const dx = x2 - x1, dy = y2 - y1;
+  const len = Math.hypot(dx, dy);
+  const ux = dx / len, uy = dy / len;       // direction
+  const px = -uy, py = ux;                  // perpendicular
+  const shaft = 0.08, head = 0.24, headLen = 0.4;
+  const sx = x1 + ux * 0.18, sy = y1 + uy * 0.18;        // start a little off-centre
+  const bx = x2 - ux * headLen, by = y2 - uy * headLen;  // where the head starts
+  const pts = [
+    [sx + px * shaft, sy + py * shaft], [bx + px * shaft, by + py * shaft],
+    [bx + px * head, by + py * head], [x2, y2],
+    [bx - px * head, by - py * head], [bx - px * shaft, by - py * shaft],
+    [sx - px * shaft, sy - py * shaft],
+  ].map((p) => p.map((v) => v.toFixed(3)).join(',')).join(' ');
+  return `<polygon points="${pts}" fill="${color}" fill-opacity="${opacity}"/>`;
+}
+
+function markSvg(sq, color) {
+  const [cx, cy] = squareCentre(sq);
+  return `<circle cx="${cx}" cy="${cy}" r="0.44" fill="none" stroke="${color}" stroke-width="0.07" stroke-opacity="0.9"/>`;
+}
+
+function renderDrawings() {
+  const pos = positions[idx];
+  let svg = '';
+  if (showBestArrow && pos && pos.best_uci) {
+    svg += arrowSvg(pos.best_uci.slice(0, 2), pos.best_uci.slice(2, 4), DRAW_COLORS.best, 0.75);
+  }
+  for (const m of drawings.marks) svg += markSvg(m.sq, m.color);
+  for (const a of drawings.arrows) svg += arrowSvg(a.from, a.to, a.color, 0.8);
+  if (dragFrom && dragPreview && dragPreview.sq !== dragFrom) {
+    svg += arrowSvg(dragFrom, dragPreview.sq, dragPreview.color, 0.5);
+  }
+  $('drawLayer').innerHTML = svg;
+}
+
+function toggleItem(list, match, item) {
+  const i = list.findIndex(match);
+  if (i >= 0) {
+    const same = list[i].color === item.color;
+    list.splice(i, 1);
+    if (same) return;          // same colour again = remove it
+  }
+  list.push(item);             // new, or recolour
+}
+
+function setupDrawing() {
+  const holder = $('boardHolder');
+  holder.addEventListener('contextmenu', (e) => e.preventDefault());
+  holder.addEventListener('mousedown', (e) => {
+    if (!DATA) return;
+    if (e.button === 0) {                         // left click clears
+      if (drawings.arrows.length || drawings.marks.length) {
+        drawings = { arrows: [], marks: [] };
+        renderDrawings();
+      }
+      return;
+    }
+    if (e.button !== 2) return;
+    dragFrom = squareAt(e.clientX, e.clientY);
+    dragPreview = null;
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!dragFrom) return;
+    const sq = squareAt(e.clientX, e.clientY);
+    if (sq !== dragPreview?.sq) {
+      dragPreview = sq ? { sq, color: drawColor(e) } : null;
+      renderDrawings();
+    }
+  });
+  window.addEventListener('mouseup', (e) => {
+    if (e.button !== 2 || !dragFrom) return;
+    const to = squareAt(e.clientX, e.clientY);
+    const color = drawColor(e);
+    if (to === dragFrom) {
+      toggleItem(drawings.marks, (m) => m.sq === to, { sq: to, color });
+    } else if (to) {
+      const from = dragFrom;
+      toggleItem(drawings.arrows, (a) => a.from === from && a.to === to, { from, to, color });
+    }
+    dragFrom = null;
+    dragPreview = null;
+    renderDrawings();
+  });
+}
+
+function setBestArrow(on) {
+  showBestArrow = on;
+  store('bestArrow', on ? '1' : '0');
+  $('btnBestArrow').classList.toggle('on', on);
+  if (DATA) renderDrawings();
+}
+
 function update() {
   const pos = positions[idx];
   renderBoard(pos);
+  renderDrawings();
   renderEval(pos);
   renderCaption(pos);
   highlightMove();
 }
 
 function goTo(i) {
-  idx = Math.max(0, Math.min(positions.length - 1, i));
+  const next = Math.max(0, Math.min(positions.length - 1, i));
+  if (next !== idx) drawings = { arrows: [], marks: [] };
+  idx = next;
   update();
 }
 
@@ -713,8 +847,10 @@ $('pieceSet').onchange = () => {
   if (PIECE_SETS.includes(saved)) pieceSet = saved;
   $('pieceSet').value = pieceSet;
 }
+setupDrawing();
+$('btnBestArrow').onclick = () => setBestArrow(!showBestArrow);
+setBestArrow(recall('bestArrow') !== '0');
 $('btnFlip').onclick = () => { FLIP = !FLIP; update(); };
-
 
 document.addEventListener('keydown', (e) => {
   if (!DATA || e.target.matches('input, textarea, select')) return;
@@ -723,6 +859,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Home') { goTo(0); e.preventDefault(); }
   if (e.key === 'End') { goTo(positions.length - 1); e.preventDefault(); }
   if (e.key === 'f' || e.key === 'F') { FLIP = !FLIP; update(); }
+  if (e.key === 'b' || e.key === 'B') setBestArrow(!showBestArrow);
 });
 
 selectSource('chesscom');
