@@ -3,6 +3,7 @@
 // Chess.com / Lichess APIs and analysed with Stockfish.js in a Web Worker.
 
 import { Chess } from './vendor/chess.js';
+import { setupPlay } from './play.js';
 
 const ENGINE_PATH = 'engine/stockfish-19-lite-single.js';
 const GAME_LIST_LIMIT = 20;
@@ -468,11 +469,14 @@ function setBusy(on) {
 function selectSource(src) {
   source = src;
   for (const t of document.querySelectorAll('.tab')) t.classList.toggle('active', t.dataset.src === src);
-  $('srcUser').hidden = src === 'pgn';
+  $('srcUser').hidden = src === 'pgn' || src === 'play';
   $('srcPgn').hidden = src !== 'pgn';
+  $('srcPlay').hidden = src !== 'play';
+  $('analysisOptions').hidden = src === 'play';
+  if (src === 'play' && play) play.refreshResume();
   $('games').innerHTML = '';
   $('ratings').hidden = true;
-  $('username').value = recall('user-' + src);
+  if (src !== 'play') $('username').value = recall('user-' + src);
   setStatus('');
 }
 
@@ -598,8 +602,11 @@ function showReview(data, flip, view = null) {
     store('lastReview', JSON.stringify(data));
   }
   $('setup').hidden = true;
+  $('play').hidden = true;
   $('viewer').hidden = false;
   $('btnNew').hidden = false;
+  $('btnNew').innerHTML = '&#8592; Analyse another game';
+  store('activeView', 'review');
   buildHeader();
   buildMoveList();
   buildSummary();
@@ -610,8 +617,12 @@ function showReview(data, flip, view = null) {
 
 function backToSetup() {
   $('viewer').hidden = true;
+  $('play').hidden = true;
+  if (play) play.stopThinking();
   $('setup').hidden = false;
   $('btnNew').hidden = true;
+  store('activeView', 'setup');
+  if (source === 'play' && play) play.refreshResume();
   DATA = null;
   variation = null;
   try { localStorage.removeItem('lastReview'); localStorage.removeItem('lastReviewView'); } catch {}
@@ -1265,6 +1276,7 @@ $('pieceSet').onchange = () => {
   pieceSet = $('pieceSet').value;
   store('pieceSet', pieceSet);
   if (DATA) update();
+  if (play) play.rerender();
 };
 {
   const saved = recall('pieceSet');
@@ -1278,7 +1290,7 @@ setBestArrow(recall('bestArrow') !== '0');
 $('btnFlip').onclick = () => { FLIP = !FLIP; update(); };
 
 document.addEventListener('keydown', (e) => {
-  if (!DATA || e.target.matches('input, textarea, select')) return;
+  if (!DATA || $('viewer').hidden || e.target.matches('input, textarea, select')) return;
   if (e.key === 'ArrowLeft') { navStep(-1); e.preventDefault(); }
   if (e.key === 'ArrowRight') { navStep(1); e.preventDefault(); }
   if (e.key === 'Home') { navFirst(); e.preventDefault(); }
@@ -1292,6 +1304,29 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'b' || e.key === 'B') setBestArrow(!showBestArrow);
 });
 
-selectSource('chesscom');
-restoreLastReview();
+// Play mode (practice games against Stockfish or a friend)
+const play = setupPlay({
+  Chess, $, store, recall, escapeHtml,
+  createEngine: () => new Engine(ENGINE_PATH),
+  pieceSet: () => pieceSet,
+  onShow() {
+    $('setup').hidden = true;
+    $('viewer').hidden = true;
+    $('play').hidden = false;
+    $('btnNew').hidden = false;
+    $('btnNew').innerHTML = '&#8592; Back';
+    window.scrollTo(0, 0);
+  },
+  onAnalyse(pgn, flip) {
+    $('play').hidden = true;
+    $('setup').hidden = false;
+    $('btnNew').hidden = true;
+    startAnalysis(pgn, flip);
+  },
+});
+
+selectSource(recall('activeView') === 'play' ? 'play' : 'chesscom');
+const lastView = recall('activeView');
+if (lastView === 'play') play.resume();
+else if (lastView !== 'setup') restoreLastReview();
 window.__appStarted = true;

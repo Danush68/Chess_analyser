@@ -106,6 +106,12 @@
   .summary-table .sub-row td:first-child { color: var(--muted); }
   .summary-table tbody tr:last-child td { padding-bottom: 12px; }
   .opening { font-size: 13px; }
+  .play-intro { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+  .play-options { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; max-width: 420px; }
+  .play-buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: 6px; }
+  .play-buttons .btn { padding: 9px 6px; font-size: 13px; }
+  .sq.hinted::before { content: ''; position: absolute; inset: 0; background: rgba(80, 180, 80, 0.55); }
+  #play .movelist { min-height: 120px; }
   .var-box { background: var(--panel); border-radius: 8px; padding: 10px 12px; border-left: 3px solid var(--accent); }
   .var-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;
     font-size: 13px; color: var(--accent); font-weight: 700; }
@@ -371,6 +377,7 @@
       <button class="btn tab active" data-src="chesscom">Chess.com</button>
       <button class="btn tab" data-src="lichess">Lichess</button>
       <button class="btn tab" data-src="pgn">Paste PGN</button>
+      <button class="btn tab" data-src="play">&#9823; Play</button>
     </div>
 
     <div id="srcUser">
@@ -390,7 +397,31 @@
       </div>
     </div>
 
-    <div class="options row">
+    <div id="srcPlay" hidden>
+      <p class="play-intro">Practise against the computer or a friend. These games stay on this site
+        and never affect your Chess.com or Lichess rating.</p>
+      <div class="play-options">
+        <label class="small" for="playMode">Opponent</label>
+        <select id="playMode">
+          <option value="computer">Computer (Stockfish)</option>
+          <option value="friend">Friend on this device</option>
+        </select>
+        <label class="small" for="playLevel" id="playLevelRow">Level</label>
+        <select id="playLevel"></select>
+        <label class="small" for="playColour" id="playColourRow">You play</label>
+        <select id="playColour">
+          <option value="white">White</option>
+          <option value="black">Black</option>
+          <option value="random">Random</option>
+        </select>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn primary" id="btnPlayStart">Start game</button>
+        <button class="btn" id="btnPlayResume" hidden>Resume last game</button>
+      </div>
+    </div>
+
+    <div class="options row" id="analysisOptions">
       <label class="small" for="depth">Analysis depth</label>
       <select id="depth">
         <option value="10">Quick (10)</option>
@@ -432,6 +463,34 @@
         <div class="var-box" id="varBox" hidden></div>
         <div class="movelist" id="moveList"></div>
         <div class="summary" id="summary"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Play: practice games -->
+  <section id="play" hidden>
+    <div class="app">
+      <div class="board-wrap">
+        <div class="board-holder" id="playHolder">
+          <div class="board" id="playBoard"></div>
+          <div class="promo" id="playPromo" hidden></div>
+        </div>
+      </div>
+      <div class="side-panel">
+        <div class="header-info" id="playInfo"></div>
+        <div class="caption" id="playStatus"></div>
+        <div class="play-buttons">
+          <button class="btn" id="btnPlayUndo" title="Take back your last move">&#8630; Undo</button>
+          <button class="btn" id="btnPlayHint" title="Highlight the best move">&#128161; Hint</button>
+          <button class="btn" id="btnPlayFlip" title="Flip board">&#8645; Flip</button>
+          <button class="btn" id="btnPlayDraw" title="Both players agree to a draw" hidden>&#189; Draw</button>
+          <button class="btn" id="btnPlayResign" title="Give up this game">&#9873; Resign</button>
+        </div>
+        <div class="movelist" id="playMoves"></div>
+        <div class="row">
+          <button class="btn primary" id="btnPlayAnalyse">Analyse this game</button>
+          <button class="btn" id="btnPlayNew">New game</button>
+        </div>
       </div>
     </div>
   </section>
