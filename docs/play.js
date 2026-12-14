@@ -16,6 +16,16 @@ const LEVELS = [
   { name: 'Maximum', skill: 20, depth: 15 },
 ];
 
+// How long the computer "thinks" before moving (random within the range, in ms)
+const SPEEDS = {
+  fast: [300, 600],
+  normal: [900, 2000],
+  slow: [2000, 4000],
+};
+const SLIDE_MS = 220;   // how long a piece takes to slide to its new square
+
+const DRAW_COLORS = { default: '#f0a030', shift: '#3d8fd6', ctrl: '#e04848' };
+
 export function setupPlay(api) {
   const { Chess, $, store, recall, escapeHtml, createEngine, pieceSet, onAnalyse, onShow } = api;
 
@@ -31,6 +41,11 @@ export function setupPlay(api) {
   let engineChain = Promise.resolve();
   let thinkToken = 0;
   let thinking = false;
+  let viewPly = null;       // null = live position; otherwise how many moves are shown
+  let slide = null;         // { from, to } to animate on the next render
+  let drawings = { arrows: [], marks: [] };
+  let drawFrom = null;      // right-button drag start square
+  let drawPreview = null;
 
   // ---------------- engine (its own copy, so it never disturbs analysis) ----------------
   function engineJob(fn) {
@@ -52,7 +67,7 @@ export function setupPlay(api) {
     if (!game || over || settings.mode !== 'computer' || isYourTurn()) return;
     const token = ++thinkToken;
     thinking = true;
-    render();
+    renderPanel();          // leave the board alone so your move can finish sliding
     const level = LEVELS[settings.level];
     const fen = game.fen();
     const started = performance.now();
@@ -63,18 +78,21 @@ export function setupPlay(api) {
         return eng.analyse(fen, level.depth);
       });
     } catch { res = null; }
-    const wait = 450 - (performance.now() - started);       // don't reply instantly
+    const [lo, hi] = SPEEDS[settings.speed] || SPEEDS.normal;
+    const wait = lo + Math.random() * (hi - lo) - (performance.now() - started);  // feel like a person
     if (wait > 0) await sleep(wait);
     if (token !== thinkToken || !game || game.fen() !== fen) return;  // game changed meanwhile
     thinking = false;
+    let played = null;
     if (res && res.bestMove) {
       const m = res.bestMove;
-      game.move({ from: m.slice(0, 2), to: m.slice(2, 4), promotion: m[4] });
+      played = game.move({ from: m.slice(0, 2), to: m.slice(2, 4), promotion: m[4] });
     } else {
       // engine gave nothing (shouldn't happen): play any legal move
       const moves = game.moves();
-      if (moves.length) game.move(moves[Math.floor(Math.random() * moves.length)]);
+      if (moves.length) played = game.move(moves[Math.floor(Math.random() * moves.length)]);
     }
+    if (played) slide = { from: played.from, to: played.to };
     afterMove();
   }
 
@@ -133,6 +151,8 @@ export function setupPlay(api) {
   function afterMove() {
     selected = null;
     hint = null;
+    viewPly = null;
+    drawings = { arrows: [], marks: [] };
     checkOver();
     save();
     render();
@@ -150,11 +170,14 @@ export function setupPlay(api) {
     over = savedOver;
     checkOver();
     flip = settings.mode === 'computer' && !settings.youWhite;
-    selected = null; hint = null; promo = null;
+    selected = null; hint = null; promo = null; viewPly = null; slide = null;
+    drawings = { arrows: [], marks: [] };
     store('activeView', 'play');
     save();
     onShow();
     render();
+    $('playSpeedLive').value = settings.speed || 'normal';
+    $('playSpeedLiveRow').hidden = settings.mode !== 'computer';
     if (!over) computerMove();
   }
 
@@ -164,6 +187,8 @@ export function setupPlay(api) {
     thinking = false;
     if (engine) engine.worker.postMessage('stop');
     over = null;
+    viewPly = null;
+    drawings = { arrows: [], marks: [] };
     game.undo();
     // against the computer, go back to your own turn
     if (settings.mode === 'computer' && !isYourTurn() && game.history().length) game.undo();
@@ -214,16 +239,20 @@ export function setupPlay(api) {
   }
 
   function canMove(sq) {
-    if (!game || over || thinking || !isYourTurn()) return false;
+    if (!game || over || thinking || !isYourTurn() || viewPly !== null) return false;
     const p = game.get(sq);
     return !!p && p.color === game.turn();
   }
 
-  function tryMove(from, to) {
+  function tryMove(from, to, dragged = false) {
     const legal = legalFrom(from).filter((m) => m.to === to);
     if (!legal.length) return false;
     if (legal.some((m) => m.promotion)) showPromotion(from, to);
-    else { game.move({ from, to }); afterMove(); }
+    else {
+      game.move({ from, to });
+      if (!dragged) slide = { from, to };   // a dragged piece is already on its square
+      afterMove();
+    }
     return true;
   }
 
@@ -263,6 +292,7 @@ export function setupPlay(api) {
     holder.addEventListener('contextmenu', (e) => e.preventDefault());
     holder.addEventListener('pointerdown', (e) => {
       if (!game || e.button !== 0 || promo) return;
+      if (drawings.arrows.length || drawings.marks.length) { drawings = { arrows: [], marks: [] }; renderDrawings(); }
       const sq = squareAt(e.clientX, e.clientY);
       if (!sq) return;
       if (selected && selected !== sq && tryMove(selected, sq)) return;
@@ -300,7 +330,7 @@ export function setupPlay(api) {
       if (d.ghost) {
         d.ghost.remove();
         const target = e.type === 'pointerup' ? squareAt(e.clientX, e.clientY) : null;
-        if (target && target !== d.from && tryMove(d.from, target)) return;
+        if (target && target !== d.from && tryMove(d.from, target, true)) return;
       } else if (d.wasSelected) {
         selected = null;
       }
@@ -310,12 +340,121 @@ export function setupPlay(api) {
     holder.addEventListener('pointercancel', end);
   }
 
+  // ---------------- looking back through the game ----------------
+  const plies = () => game.history().length;
+  const shownPly = () => (viewPly === null ? plies() : viewPly);
+
+  function goToPly(n) {
+    if (!game) return;
+    n = Math.max(0, Math.min(plies(), n));
+    const next = n === plies() ? null : n;
+    if (next === viewPly) return;
+    // slide the piece when stepping one move forward
+    if (n === shownPly() + 1) {
+      const m = game.history({ verbose: true })[n - 1];
+      slide = { from: m.from, to: m.to };
+    }
+    viewPly = next;
+    selected = null;
+    drawings = { arrows: [], marks: [] };
+    render();
+  }
+
+  // ---------------- arrows and circles (right-click), like in the review ----------------
+  function centre(sq) {
+    const c = FILES.indexOf(sq[0]);
+    const row = 8 - parseInt(sq[1], 10);
+    return [(flip ? 7 - c : c) + 0.5, (flip ? 7 - row : row) + 0.5];
+  }
+
+  function arrowSvg(from, to, color, opacity) {
+    const [x1, y1] = centre(from), [x2, y2] = centre(to);
+    const len = Math.hypot(x2 - x1, y2 - y1);
+    const ux = (x2 - x1) / len, uy = (y2 - y1) / len, px = -uy, py = ux;
+    const shaft = 0.08, head = 0.24, headLen = 0.4;
+    const sx = x1 + ux * 0.18, sy = y1 + uy * 0.18, bx = x2 - ux * headLen, by = y2 - uy * headLen;
+    const pts = [[sx + px * shaft, sy + py * shaft], [bx + px * shaft, by + py * shaft], [bx + px * head, by + py * head],
+      [x2, y2], [bx - px * head, by - py * head], [bx - px * shaft, by - py * shaft], [sx - px * shaft, sy - py * shaft]]
+      .map((p) => p.map((v) => v.toFixed(3)).join(',')).join(' ');
+    return `<polygon points="${pts}" fill="${color}" fill-opacity="${opacity}"/>`;
+  }
+
+  function renderDrawings() {
+    let svg = '';
+    for (const m of drawings.marks) {
+      const [cx, cy] = centre(m.sq);
+      svg += `<circle cx="${cx}" cy="${cy}" r="0.44" fill="none" stroke="${m.color}" stroke-width="0.07" stroke-opacity="0.9"/>`;
+    }
+    for (const ar of drawings.arrows) svg += arrowSvg(ar.from, ar.to, ar.color, 0.8);
+    if (drawFrom && drawPreview && drawPreview.sq !== drawFrom) svg += arrowSvg(drawFrom, drawPreview.sq, drawPreview.color, 0.5);
+    $('playDraw').innerHTML = svg;
+  }
+
+  const drawColor = (e) => (e.ctrlKey || e.metaKey ? DRAW_COLORS.ctrl : e.shiftKey ? DRAW_COLORS.shift : DRAW_COLORS.default);
+
+  function toggle(list, match, item) {
+    const i = list.findIndex(match);
+    if (i >= 0) {
+      const same = list[i].color === item.color;
+      list.splice(i, 1);
+      if (same) return;
+    }
+    list.push(item);
+  }
+
+  function setupDrawing() {
+    const holder = $('playHolder');
+    holder.addEventListener('mousedown', (e) => {
+      if (!game || e.button !== 2) return;
+      drawFrom = squareAt(e.clientX, e.clientY);
+      drawPreview = null;
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!drawFrom) return;
+      const sq = squareAt(e.clientX, e.clientY);
+      if (sq !== drawPreview?.sq) { drawPreview = sq ? { sq, color: drawColor(e) } : null; renderDrawings(); }
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button !== 2 || !drawFrom) return;
+      const to = squareAt(e.clientX, e.clientY);
+      const color = drawColor(e);
+      const from = drawFrom;
+      if (to === from) toggle(drawings.marks, (m) => m.sq === to, { sq: to, color });
+      else if (to) toggle(drawings.arrows, (x) => x.from === from && x.to === to, { from, to, color });
+      drawFrom = null;
+      drawPreview = null;
+      renderDrawings();
+    });
+  }
+
+  // Slide the moved piece from its old square (runs right after the board is drawn)
+  function animateSlide() {
+    if (!slide) return;
+    const { from, to } = slide;
+    slide = null;
+    const img = $('playBoard').querySelector(`[data-sq="${to}"] .piece-svg`);
+    if (!img) return;
+    const [x1, y1] = centre(from), [x2, y2] = centre(to);
+    const size = ($('playBoard').getBoundingClientRect().width - 20) / 8;
+    img.style.transition = 'none';
+    img.style.transform = `translate(${(x1 - x2) * size}px, ${(y1 - y2) * size}px)`;
+    img.style.zIndex = '6';
+    img.getBoundingClientRect();                    // apply the start position before animating
+    img.style.transition = `transform ${SLIDE_MS}ms ease-out`;
+    img.style.transform = '';
+    setTimeout(() => { img.style.zIndex = ''; }, SLIDE_MS);
+  }
+
   // ---------------- drawing ----------------
   function renderBoard() {
     const el = $('playBoard');
     el.innerHTML = '';
-    const board = game.board();                 // [rank 8 .. rank 1][file a .. h]
-    const hist = game.history({ verbose: true });
+    const histAll = game.history({ verbose: true });
+    const n = shownPly();
+    const hist = histAll.slice(0, n);
+    const fen = n === histAll.length ? game.fen() : (n === 0 ? histAll[0].before : hist[n - 1].after);
+    const board = new Chess(fen).board();       // [rank 8 .. rank 1][file a .. h]
+    const live = viewPly === null;
     const last = hist[hist.length - 1];
     const targets = new Set(selected ? legalFrom(selected).map((m) => m.to) : []);
     for (let vr = 0; vr < 8; vr++) {
@@ -325,6 +464,7 @@ export function setupPlay(api) {
         const name = FILES[c] + (8 - r);
         const sq = document.createElement('div');
         sq.className = 'sq ' + ((r + c) % 2 === 0 ? 'light' : 'dark');
+        sq.dataset.sq = name;
         if (last && (last.from === name || last.to === name)) sq.classList.add('lastmove');
         if (name === selected) sq.classList.add('selected');
         if (hint && (hint.from === name || hint.to === name)) sq.classList.add('hinted');
@@ -337,7 +477,7 @@ export function setupPlay(api) {
           img.src = `pieces/${pieceSet()}/${p.color}${p.type.toUpperCase()}.svg`;
           if (drag && drag.ghost && drag.from === name) img.classList.add('drag-src');
           sq.appendChild(img);
-          if (over && p.type === 'k') {
+          if (over && live && p.type === 'k') {
             const b = document.createElement('span');
             if (!over.winner) { b.className = 'result-badge draw'; b.textContent = '½'; }
             else if (over.winner === p.color) { b.className = 'result-badge win'; b.textContent = '♚'; }
@@ -369,18 +509,31 @@ export function setupPlay(api) {
         el.appendChild(sq);
       }
     }
+    renderDrawings();
+    animateSlide();
   }
 
   function render() {
     if (!game) return;
     renderBoard();
+    renderPanel();
+  }
+
+  function renderPanel() {
+    if (!game) return;
     const n = names();
     const level = settings.mode === 'computer' ? ` <span class="vs">· level ${settings.level + 1}</span>` : '';
     $('playInfo').innerHTML = `<strong>${escapeHtml(n.w)}</strong> <span class="vs">vs</span> <strong>${escapeHtml(n.b)}</strong>${level}` +
       '<br><span class="vs">Practice game — not rated anywhere</span>';
 
     let status;
-    if (over) status = `<strong>${escapeHtml(over.result)}</strong><div class="alt"><span class="end-text">${escapeHtml(endText())}</span></div>`;
+    if (viewPly !== null) {
+      const hist = game.history();
+      const what = viewPly === 0 ? 'Starting position'
+        : `${Math.ceil(viewPly / 2)}${viewPly % 2 ? '.' : '...'} ${escapeHtml(hist[viewPly - 1])}`;
+      status = `<strong>Looking back: ${what}</strong>` +
+        '<div class="alt">Press » or End to return to the game</div>';
+    } else if (over) status = `<strong>${escapeHtml(over.result)}</strong><div class="alt"><span class="end-text">${escapeHtml(endText())}</span></div>`;
     else if (thinking) status = '<strong>Computer is thinking…</strong><div class="alt"></div>';
     else {
       const side = game.turn() === 'w' ? 'White' : 'Black';
@@ -392,18 +545,22 @@ export function setupPlay(api) {
 
     // move list
     const hist = game.history();
+    const at = shownPly();
+    const san = (i) => `<span class="movesan${i + 1 === at ? ' active' : ''}" data-ply="${i + 1}">${escapeHtml(hist[i])}</span>`;
     let html = '';
     for (let i = 0; i < hist.length; i += 2) {
-      html += `<div class="movepair"><span class="movenum">${i / 2 + 1}.</span>` +
-        `<span class="movesan">${escapeHtml(hist[i])}</span>` +
-        (hist[i + 1] ? `<span class="movesan">${escapeHtml(hist[i + 1])}</span>` : '') + '</div>';
+      html += `<div class="movepair"><span class="movenum">${i / 2 + 1}.</span>${san(i)}${hist[i + 1] ? san(i + 1) : ''}</div>`;
     }
     const list = $('playMoves');
     list.innerHTML = html || '<span class="vs">No moves yet</span>';
-    list.scrollTop = list.scrollHeight;
+    for (const elm of list.querySelectorAll('[data-ply]')) elm.onclick = () => goToPly(parseInt(elm.dataset.ply, 10));
+    if (viewPly === null) list.scrollTop = list.scrollHeight;
+    else list.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
+    for (const id of ['btnPlayFirst', 'btnPlayPrev']) $(id).disabled = at === 0;
+    for (const id of ['btnPlayNext', 'btnPlayLast']) $(id).disabled = viewPly === null;
 
     $('btnPlayUndo').disabled = !hist.length;
-    $('btnPlayHint').disabled = !!over || thinking || !isYourTurn() || settings.mode === 'friend';
+    $('btnPlayHint').disabled = !!over || thinking || !isYourTurn() || settings.mode === 'friend' || viewPly !== null;
     $('btnPlayHint').hidden = settings.mode === 'friend';
     $('btnPlayResign').disabled = !!over;
     $('btnPlayDraw').hidden = settings.mode !== 'friend';
@@ -417,7 +574,8 @@ export function setupPlay(api) {
     const mode = $('playMode').value;
     let colour = $('playColour').value;
     if (colour === 'random') colour = Math.random() < 0.5 ? 'white' : 'black';
-    return { mode, youWhite: colour === 'white', level: parseInt($('playLevel').value, 10) || 0 };
+    return { mode, youWhite: colour === 'white', level: parseInt($('playLevel').value, 10) || 0,
+      speed: $('playSpeed').value };
   }
 
   function savedGame() {
@@ -435,8 +593,10 @@ export function setupPlay(api) {
 
   function syncModeOptions() {
     const computer = $('playMode').value === 'computer';
-    $('playLevelRow').hidden = !computer;
-    $('playColourRow').hidden = !computer;
+    for (const id of ['playLevelRow', 'playLevel', 'playColourRow', 'playColour', 'playSpeedRow', 'playSpeed']) {
+      $(id).hidden = !computer;
+    }
+    store('playSpeed', $('playSpeed').value);
     store('playMode', $('playMode').value);
     store('playLevel', $('playLevel').value);
     store('playColour', $('playColour').value);
@@ -446,8 +606,15 @@ export function setupPlay(api) {
   $('playMode').value = recall('playMode') || 'computer';
   $('playLevel').value = recall('playLevel') || '2';
   $('playColour').value = recall('playColour') || 'white';
+  $('playSpeed').value = recall('playSpeed') || 'normal';
   syncModeOptions();
-  for (const id of ['playMode', 'playLevel', 'playColour']) $(id).onchange = syncModeOptions;
+  for (const id of ['playMode', 'playLevel', 'playColour', 'playSpeed']) $(id).onchange = syncModeOptions;
+  // speed can also be changed during a game
+  $('playSpeedLive').onchange = () => {
+    if (settings) { settings.speed = $('playSpeedLive').value; save(); }
+    $('playSpeed').value = $('playSpeedLive').value;
+    store('playSpeed', $('playSpeedLive').value);
+  };
 
   $('btnPlayStart').onclick = () => start(readSettings());
   $('btnPlayResume').onclick = () => {
@@ -457,6 +624,21 @@ export function setupPlay(api) {
   $('btnPlayUndo').onclick = undo;
   $('btnPlayHint').onclick = showHint;
   $('btnPlayFlip').onclick = () => { flip = !flip; renderBoard(); };
+  $('btnPlayFirst').onclick = () => goToPly(0);
+  $('btnPlayPrev').onclick = () => goToPly(shownPly() - 1);
+  $('btnPlayNext').onclick = () => goToPly(shownPly() + 1);
+  $('btnPlayLast').onclick = () => goToPly(plies());
+  document.addEventListener('keydown', (e) => {
+    if (!game || $('play').hidden || e.target.matches('input, textarea, select')) return;
+    const keys = {
+      ArrowLeft: () => goToPly(shownPly() - 1), ArrowRight: () => goToPly(shownPly() + 1),
+      Home: () => goToPly(0), End: () => goToPly(plies()),
+      f: () => { flip = !flip; renderBoard(); }, F: () => { flip = !flip; renderBoard(); },
+      Escape: () => { selected = null; drawings = { arrows: [], marks: [] }; renderBoard(); },
+    };
+    if (keys[e.key]) { keys[e.key](); e.preventDefault(); }
+  });
+  setupDrawing();
   $('btnPlayResign').onclick = resign;
   $('btnPlayDraw').onclick = agreeDraw;
   $('btnPlayAnalyse').onclick = analyse;

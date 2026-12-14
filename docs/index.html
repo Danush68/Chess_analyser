@@ -112,6 +112,10 @@
   .play-buttons .btn { padding: 9px 6px; font-size: 13px; }
   .sq.hinted::before { content: ''; position: absolute; inset: 0; background: rgba(80, 180, 80, 0.55); }
   #play .movelist { min-height: 120px; }
+  #play .movesan { cursor: pointer; }
+  .small-row select { padding: 5px 8px; font-size: 13px; }
+  .controls button:disabled { opacity: 0.4; cursor: default; }
+  .controls button:disabled:hover { background: var(--panel-light); color: var(--text); }
   .var-box { background: var(--panel); border-radius: 8px; padding: 10px 12px; border-left: 3px solid var(--accent); }
   .var-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;
     font-size: 13px; color: var(--accent); font-weight: 700; }
@@ -414,6 +418,12 @@
           <option value="black">Black</option>
           <option value="random">Random</option>
         </select>
+        <label class="small" for="playSpeed" id="playSpeedRow">Computer speed</label>
+        <select id="playSpeed">
+          <option value="fast">Fast</option>
+          <option value="normal">Normal (1–2 s)</option>
+          <option value="slow">Slow (2–4 s)</option>
+        </select>
       </div>
       <div class="row" style="margin-top:12px">
         <button class="btn primary" id="btnPlayStart">Start game</button>
@@ -473,12 +483,19 @@
       <div class="board-wrap">
         <div class="board-holder" id="playHolder">
           <div class="board" id="playBoard"></div>
+          <svg class="draw-layer" id="playDraw" viewBox="0 0 8 8" aria-hidden="true"></svg>
           <div class="promo" id="playPromo" hidden></div>
         </div>
       </div>
       <div class="side-panel">
         <div class="header-info" id="playInfo"></div>
         <div class="caption" id="playStatus"></div>
+        <div class="controls">
+          <button id="btnPlayFirst" title="Start (Home)">&#171;</button>
+          <button id="btnPlayPrev" title="Previous move (&larr;)">&#8249;</button>
+          <button id="btnPlayNext" title="Next move (&rarr;)">&#8250;</button>
+          <button id="btnPlayLast" title="Back to the game (End)">&#187;</button>
+        </div>
         <div class="play-buttons">
           <button class="btn" id="btnPlayUndo" title="Take back your last move">&#8630; Undo</button>
           <button class="btn" id="btnPlayHint" title="Highlight the best move">&#128161; Hint</button>
@@ -486,6 +503,15 @@
           <button class="btn" id="btnPlayDraw" title="Both players agree to a draw" hidden>&#189; Draw</button>
           <button class="btn" id="btnPlayResign" title="Give up this game">&#9873; Resign</button>
         </div>
+        <div class="row small-row" id="playSpeedLiveRow">
+          <label class="small" for="playSpeedLive">Computer speed</label>
+          <select id="playSpeedLive">
+            <option value="fast">Fast</option>
+            <option value="normal">Normal</option>
+            <option value="slow">Slow</option>
+          </select>
+        </div>
+        <div class="draw-hint">Right-click + drag for arrows, right-click a square to circle it (Shift = blue, Ctrl = red).</div>
         <div class="movelist" id="playMoves"></div>
         <div class="row">
           <button class="btn primary" id="btnPlayAnalyse">Analyse this game</button>
