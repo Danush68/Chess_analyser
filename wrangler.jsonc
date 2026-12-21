@@ -1,0 +1,9 @@
+// Cloudflare settings: publish the website in the docs/ folder as a static site.
+// "name" must match the project name chosen in the Cloudflare dashboard.
+{
+  "name": "chessanalyser",
+  "compatibility_date": "2026-12-15",
+  "assets": {
+    "directory": "./docs"
+  }
+}

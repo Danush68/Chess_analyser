@@ -1,0 +1,81 @@
+# ♞ Chess Analyser
+
+**Free Stockfish analysis of your Chess.com & Lichess games — right in your browser.**
+
+👉 **Live site: [danushchess.de](https://danushchess.de)**
+
+![Chess Analyser](docs/og-image.jpg)
+
+## Features
+
+- **Game review** for Chess.com and Lichess games (by username) or any pasted PGN
+  - Accuracy, best moves and labels for every move: Great, Book, Best, Excellent, Good,
+    Inaccuracy, Mistake, Miss, Blunder
+  - Opening names from the Lichess opening database
+  - Eval bar, best-move arrow, "Best was …" hints
+- **Try your own lines** — move pieces on the board and the engine evaluates them live
+- **Practise vs the computer** — 8 levels, hints, undo, or play a friend on the same device
+  (games here never affect your Chess.com/Lichess rating)
+- Ratings and game counts, paged game list ("Load more"), arrows & highlights (right-click),
+  board flipping, move sounds, several piece sets
+- Everything runs in the browser: no server, no sign-up, no tracking
+
+## How it works
+
+| Part | What it does |
+|---|---|
+| `docs/` | The website (plain HTML/CSS/JavaScript, no build step) |
+| `docs/engine/` | [Stockfish.js](https://github.com/nmrugg/stockfish.js) (WebAssembly), runs in a Web Worker |
+| `docs/vendor/chess.js` | [chess.js](https://github.com/jhlywa/chess.js) for move rules and PGN parsing |
+| `docs/openings.json` | Opening positions from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) |
+| `wrangler.jsonc` | Cloudflare settings: publishes the `docs/` folder |
+
+Games come from the public [Chess.com Published-Data API](https://www.chess.com/news/view/published-data-api)
+and the [Lichess API](https://lichess.org/api). Chess.com publishes finished games with a delay of up to ~12 hours.
+
+### Run the website locally
+
+```
+python -m http.server --directory docs
+```
+Then open <http://localhost:8000>. (Opening `index.html` directly from disk doesn't work —
+browsers block the engine on `file://` pages.)
+
+### Deployment
+
+The site is hosted on Cloudflare Workers (static assets). Every push to `main` is
+published automatically, using `wrangler.jsonc`.
+
+## Desktop / Python version
+
+The original version: a Python script that analyses a game with a local Stockfish and
+writes a `game_review.html` report.
+
+| File | Purpose |
+|---|---|
+| `main.py` | Entry point: `python main.py <chess.com username>` or `python main.py <username> --pgn game.pgn` |
+| `chesscom.py` | Fetches your latest Chess.com game |
+| `pgn_reader.py` | Loads a game from a PGN file |
+| `engine.py` | Runs Stockfish on every position |
+| `report.py` | Builds the HTML report |
+| `config.py` | Remembers your Stockfish path in `config.json` (asked once on first run) |
+| `build.bat`, `ChessAnalyser.spec` | Build a standalone `ChessAnalyser.exe` with PyInstaller |
+
+```
+pip install -r requirements.txt
+python main.py YourChessComName
+```
+
+You need a Stockfish binary from [stockfishchess.org](https://stockfishchess.org/download/).
+
+## Credits & licences
+
+- **Stockfish / Stockfish.js** — GPLv3 (`docs/engine/COPYING-stockfish.txt`)
+- **chess.js** — BSD-2-Clause (`docs/vendor/LICENSE-chess.js.txt`)
+- **Piece sets** from Lichess — see `docs/pieces/LICENSES.md` (most are CC BY-NC-SA 4.0: non-commercial use)
+- **Opening data** — lichess-org/chess-openings (CC0)
+- This project's own code is licensed under **GPLv3** (see `LICENSE`).
+
+## Support
+
+If you enjoy it: ☕ [paypal.me/DanushVenkatesh](https://paypal.me/DanushVenkatesh)

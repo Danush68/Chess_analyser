@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chessanalyser - by Danush</title>
+<meta name="description" content="Free game review for your Chess.com and Lichess games: accuracy, best moves, mistakes and blunders with Stockfish, right in your browser. Practise against the computer too. No sign-up.">
+<meta name="theme-color" content="#262421">
+<link rel="canonical" href="https://danushchess.de/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<!-- link previews (WhatsApp, Discord, Reddit, X, …) -->
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://danushchess.de/">
+<meta property="og:title" content="Chess Analyser – free Stockfish game review">
+<meta property="og:description" content="Accuracy, best moves and blunders for your Chess.com &amp; Lichess games. Free, no sign-up, runs in your browser.">
+<meta property="og:image" content="https://danushchess.de/og-image.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  :root {
+    --bg: #262421;
+    --panel: #302e2b;
+    --panel-light: #3c3a36;
+    --text: #e8e6e3;
+    --muted: #9b9895;
+    --accent: #81b64c;
+    --light-sq: #eeeed2;
+    --dark-sq: #769656;
+    --lastmove: rgba(255, 255, 51, 0.5);
+    --sq: min(64px, calc((100vw - 78px) / 8));
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+    padding: 24px;
+  }
+  .app {
+    display: flex;
+    gap: 20px;
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .board-wrap {
+    display: flex;
+    gap: 8px;
+  }
+  /* player bars above/below the board: name, captured pieces, material lead */
+  .board-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .player-bar {
+    display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 4px;
+    max-width: calc(var(--sq) * 8 + 20px); font-size: 14px; overflow: hidden;
+  }
+  .player-bar.with-eval { margin-left: 30px; }          /* line up with the board, not the eval bar */
+  .cap-dot { width: 12px; height: 12px; border-radius: 3px; flex: none; border: 1px solid #000; }
+  .cap-dot.w { background: #f0f0f0; } .cap-dot.b { background: #1a1a1a; border-color: #777; }
+  .cap-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+  .cap-name.to-move { color: var(--accent); }
+  .cap-elo { color: var(--muted); font-weight: 400; }
+  /* rating change from a game: +8 / -12 */
+  .rdiff { font-weight: 600; color: var(--muted); }
+  .rdiff.up { color: #81b64c; }
+  .rdiff.down { color: #e05a4f; }
+  .player-bar .rdiff { animation: rdiff-in .4s ease-out; }
+  @keyframes rdiff-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  .cap-pieces { display: flex; align-items: center; min-width: 0; overflow: hidden; }
+  .cap-piece { width: 20px; height: 20px; flex: none; filter: drop-shadow(0 0 1px rgba(255,255,255,.55)); }
+  @media (max-width: 600px) {
+    .cap-piece { width: 16px; height: 16px; }
+    .cap-piece.stacked { margin-left: -9px; }
+    .cap-name { max-width: 60%; }
+  }
+  .cap-piece.stacked { margin-left: -11px; }          /* same pieces overlap like a stack */
+  .cap-piece:not(.stacked) + .cap-piece:not(.stacked),
+  .cap-piece.stacked + .cap-piece:not(.stacked) { margin-left: 3px; }
+  .cap-diff { color: var(--muted); font-weight: 700; font-size: 13px; flex: none; }
+  .eval-bar {
+    width: 22px;
+    height: calc(var(--sq) * 8 + 20px);
+    background: #1a1a1a;
+    border-radius: 3px;
+    position: relative;
+    overflow: hidden;
+    border: 1px solid #000;
+  }
+  .eval-fill {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    background: #f5f5f5;
+    transition: height 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .eval-label {
+    position: absolute;
+    bottom: 2px;
+    left: 0;
+    width: 100%;
+    text-align: center;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: -0.4px;
+    white-space: nowrap;
+    color: #333;
+    z-index: 2;
+  }
+  .board-holder { position: relative; touch-action: none; }
+  .sq.selected::before { content: ''; position: absolute; inset: 0; background: rgba(255, 255, 51, 0.45); }
+  .move-hint {
+    position: absolute; width: 30%; height: 30%; border-radius: 50%;
+    background: rgba(0, 0, 0, 0.22); z-index: 2; pointer-events: none;
+  }
+  .capture-hint {
+    position: absolute; inset: 4%; border-radius: 50%;
+    border: calc(var(--sq) * 0.08) solid rgba(0, 0, 0, 0.22); z-index: 2; pointer-events: none;
+  }
+  .piece-svg.drag-src { opacity: 0.3; }
+  .drag-ghost {
+    position: fixed; z-index: 1000; pointer-events: none; transform: translate(-50%, -50%);
+    filter: drop-shadow(0 4px 4px rgba(0, 0, 0, 0.45));
+  }
+  .promo {
+    position: absolute; inset: 10px; z-index: 10; display: flex; align-items: center; justify-content: center;
+    gap: 8px; background: rgba(0, 0, 0, 0.55);
+  }
+  .promo button {
+    width: calc(var(--sq) * 1.1); height: calc(var(--sq) * 1.1); border: none; border-radius: 8px;
+    background: var(--light-sq); cursor: pointer; display: flex; align-items: center; justify-content: center;
+  }
+  .promo button:hover { background: var(--accent); }
+  .promo button img { width: 85%; height: 85%; }
+  .promo button.cancel { width: calc(var(--sq) * 0.6); height: calc(var(--sq) * 0.6); background: var(--panel-light); color: var(--text); font-size: 18px; }
+  .summary { display: block; }
+  .summary-table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 8px; font-size: 14px; }
+  .summary-table th { text-align: center; padding: 10px 6px 6px; font-size: 13px; max-width: 110px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .summary-table td { padding: 4px 10px; text-align: center; font-weight: 700; }
+  .summary-table td:first-child { text-align: left; font-weight: 600; color: var(--text); white-space: nowrap; }
+  .summary-table .sym { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
+    border-radius: 50%; color: #fff; font-size: 11px; font-weight: 800; margin-right: 8px; vertical-align: -4px; }
+  .summary-table .acc-row td { padding: 8px 10px; }
+  .acc-box { display: inline-block; min-width: 56px; padding: 6px 8px; border-radius: 6px; font-size: 18px; }
+  .acc-box.w { background: #f0f0f0; color: #222; } .acc-box.b { background: #1a1a1a; color: #f0f0f0; }
+  .summary-table .sub-row td { font-weight: 400; color: var(--muted); font-size: 13px; padding: 1px 10px; }
+  .summary-table .sub-row td:first-child { color: var(--muted); }
+  .summary-table tbody tr:last-child td { padding-bottom: 12px; }
+  .opening { font-size: 13px; }
+  .play-intro { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+  .play-options { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; max-width: 420px; }
+  .play-buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: 6px; }
+  .play-buttons .btn { padding: 9px 6px; font-size: 13px; }
+  .play-buttons .btn.on { color: var(--accent); }
+  #playAutoFlipRow { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+  #playAutoFlipRow[hidden] { display: none; }
+  .sq.hinted::before { content: ''; position: absolute; inset: 0; background: rgba(80, 180, 80, 0.55); }
+  #play .movelist { min-height: 120px; }
+  #play .movesan { cursor: pointer; }
+  .small-row select { padding: 5px 8px; font-size: 13px; }
+  .controls button:disabled { opacity: 0.4; cursor: default; }
+  .controls button:disabled:hover { background: var(--panel-light); color: var(--text); }
+  /* start page */
+  @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+  .hero { text-align: center; padding: 18px 8px 6px; animation: rise 0.6s ease-out both; }
+  .hero h2 { font-size: clamp(24px, 4vw, 36px); margin: 0 0 10px; line-height: 1.2; }
+  .hero h2 span { color: var(--accent); }
+  .hero p { color: var(--muted); font-size: 16px; margin: 0 auto 22px; max-width: 620px; line-height: 1.5; }
+  .hero-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  @media (max-width: 900px) { .hero-cards { grid-template-columns: repeat(2, 1fr); } }
+  .hero-card {
+    background: var(--panel); border: 1px solid var(--panel-light); border-radius: 10px; color: var(--text);
+    padding: 18px 16px; text-align: left; cursor: pointer; font-family: inherit;
+    display: flex; flex-direction: column; gap: 6px;
+    transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    animation: rise 0.6s ease-out both;
+  }
+  .hero-card:nth-child(2) { animation-delay: 0.08s; } .hero-card:nth-child(3) { animation-delay: 0.16s; }
+  .hero-card:nth-child(4) { animation-delay: 0.24s; }
+  .hero-card:hover { transform: translateY(-3px); border-color: var(--accent); box-shadow: 0 8px 20px rgba(0,0,0,0.35); }
+  .hero-card.active { border-color: var(--accent); background: #34392d; box-shadow: 0 0 0 1px var(--accent) inset; }
+  .hero-card.active b { color: var(--accent); }
+  .hero-card:disabled { cursor: default; opacity: 0.6; transform: none; }
+  #hero { padding-bottom: 0; }
+  @media (max-width: 700px) {
+    .hero-cards { grid-template-columns: repeat(2, 1fr); gap: 6px; }
+    .hero-card { padding: 10px 6px; align-items: center; text-align: center; gap: 2px; }
+    .hero-card .icon { font-size: 20px; }
+    .hero-card b { font-size: 13px; }
+    .hero-card span.sub { display: none; }
+  }
+  .hero-card .icon { font-size: 26px; }
+  .hero-card b { font-size: 16px; }
+  .hero-card span.sub { color: var(--muted); font-size: 13px; line-height: 1.4; }
+  #setup, #viewer, #play { animation: rise 0.35s ease-out both; }
+  .icon-btn { background: var(--panel-light); border: none; border-radius: 6px; color: var(--text);
+    font-size: 16px; padding: 7px 10px; cursor: pointer; }
+  .icon-btn:hover { background: var(--accent); }
+  .support { text-align: center; margin-top: 4px; }
+  .support a {
+    display: inline-flex; align-items: center; gap: 8px; color: var(--text); text-decoration: none;
+    background: var(--panel); border: 1px solid var(--panel-light); border-radius: 999px; padding: 8px 16px; font-size: 14px;
+    transition: border-color 0.18s, transform 0.18s;
+  }
+  .support a:hover { border-color: #ffc439; transform: translateY(-1px); }
+  .support .pp { font-weight: 800; color: #ffc439; }
+  .support .heart { width: 14px; height: 14px; margin-right: 7px; vertical-align: -2px;
+    fill: none; stroke: #e05a4f; stroke-width: 2.2; stroke-linejoin: round; transition: fill .2s; }
+  .support a:hover .heart { fill: #e05a4f; }
+  /* option sections overlap in one cell: the panel never changes height when switching */
+  .modes { display: grid; }
+  .modes > .mode {
+    grid-area: 1 / 1; min-width: 0;
+    visibility: hidden; opacity: 0; pointer-events: none;
+    transition: opacity 0.22s ease, visibility 0s linear 0.22s;
+  }
+  .modes > .mode.on {
+    visibility: visible; opacity: 1; pointer-events: auto;
+    transition: opacity 0.22s ease 0.05s, visibility 0s;
+  }
+  .options.off { visibility: hidden; }
+  /* new panel content fades and slides in */
+  @keyframes fadeSlide { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .fade-in { animation: fadeSlide 0.28s ease-out both; }
+  .ratings:not([hidden]) { animation: fadeSlide 0.28s ease-out both; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+  .var-box { background: var(--panel); border-radius: 8px; padding: 10px 12px; border-left: 3px solid var(--accent); }
+  .var-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;
+    font-size: 13px; color: var(--accent); font-weight: 700; }
+  .btn.small { padding: 4px 10px; font-size: 12px; }
+  .var-moves { display: flex; flex-wrap: wrap; gap: 2px 4px; align-items: baseline; font-size: 14px; }
+  .var-moves .movenum { color: var(--muted); margin-left: 4px; }
+  .draw-layer {
+    position: absolute;
+    inset: 10px;                 /* inside the board's 10px border */
+    width: calc(100% - 20px);
+    height: calc(100% - 20px);
+    pointer-events: none;
+    z-index: 5;
+  }
+  .board-holder .board { user-select: none; -webkit-user-select: none; }
+  .controls button.on { color: var(--accent); }
+  .draw-hint { color: var(--muted); font-size: 12px; margin-top: -4px; }
+  .board {
+    display: grid;
+    grid-template-columns: repeat(8, var(--sq));
+    grid-template-rows: repeat(8, var(--sq));
+    width: calc(var(--sq) * 8 + 20px);
+    height: calc(var(--sq) * 8 + 20px);
+    border: 10px solid #1e1c19;
+    border-radius: 6px;
+    overflow: hidden;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  }
+  .sq {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .sq.light { background: var(--light-sq); }
+  .sq.dark { background: var(--dark-sq); }
+  .sq.lastmove::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--lastmove);
+  }
+  .piece-svg {
+    width: 90%;
+    height: 90%;
+    user-select: none;
+    z-index: 1;
+    filter: drop-shadow(0 2px 1px rgba(0, 0, 0, 0.35));
+    pointer-events: none;
+  }
+  .coord {
+    position: absolute;
+    font-size: 10px;
+    font-weight: 700;
+    z-index: 1;
+  }
+  .sq.light .coord { color: var(--dark-sq); }
+  .sq.dark .coord { color: var(--light-sq); }
+  .rank-label { top: 2px; left: 3px; }
+  .file-label { bottom: 2px; right: 3px; }
+  .result-badge {
+    position: absolute; top: 1px; right: 1px; z-index: 4;
+    width: calc(var(--sq) * 0.36); height: calc(var(--sq) * 0.36); min-width: 18px; min-height: 18px;
+    border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    font-size: calc(var(--sq) * 0.22); font-weight: 800; color: #fff; line-height: 1;
+    border: 2px solid #1e1e1e; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  }
+  .result-badge.win { background: #5aa83a; }
+  .result-badge.loss { background: #d64545; }
+  .result-badge.draw { background: #8a8a8a; }
+  .end-text { color: var(--text); font-weight: 600; }
+  .move-badge {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: 800;
+    color: #111;
+    border: 2px solid #1e1e1e;
+    z-index: 3;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.6);
+  }
+
+  .side-panel {
+    width: 320px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .header-info {
+    background: var(--panel);
+    border-radius: 6px;
+    padding: 10px 14px;
+    font-size: 14px;
+  }
+  .header-info .vs { color: var(--muted); }
+  .caption {
+    background: var(--panel);
+    border-radius: 6px;
+    padding: 12px 14px;
+    min-height: 50px;
+    font-size: 15px;
+    line-height: 1.4;
+  }
+  .caption .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #111;
+    margin-left: 6px;
+  }
+  .caption .alt {
+    margin-top: 6px;
+    font-size: 13px;
+    color: var(--muted);
+    min-height: 1.4em;   /* keeps this line's space even when it's empty */
+  }
+  .controls {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+  }
+  .controls button {
+    flex: 1;
+    background: var(--panel-light);
+    color: var(--text);
+    border: none;
+    border-radius: 6px;
+    padding: 10px 0;
+    font-size: 16px;
+    cursor: pointer;
+  }
+  .controls button:hover { background: var(--accent); color: #111; }
+  .movelist {
+    background: var(--panel);
+    border-radius: 6px;
+    padding: 8px;
+    height: 260px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .movepair {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 4px;
+    border-radius: 4px;
+  }
+  .movenum { color: var(--muted); font-size: 13px; width: 26px; }
+  .movesan {
+    cursor: pointer;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 14px;
+  }
+  .movesan:hover { background: var(--panel-light); }
+  .movesan.active { background: var(--accent); color: #111; font-weight: 700; }
+  .summary {
+    display: flex;
+    gap: 10px;
+  }
+  .summary-card {
+    flex: 1;
+    background: var(--panel);
+    border-radius: 6px;
+    padding: 10px 12px;
+  }
+  .summary-card h3 { margin: 0 0 6px; font-size: 14px; }
+  .summary-card .accuracy { font-size: 20px; font-weight: 700; color: var(--accent); }
+  .summary-card .acpl { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .count-row { display: flex; justify-content: space-between; font-size: 12px; padding: 1px 0; }
+
+  /* ---- website additions ---- */
+  .page { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .topbar h1 { margin: 0; font-size: 22px; }
+  .topbar h1 span { color: var(--accent); }
+  .btn {
+    background: var(--panel-light); color: var(--text); border: none; border-radius: 6px;
+    padding: 9px 16px; font-size: 14px; cursor: pointer; font-family: inherit;
+  }
+  .btn:hover:not(:disabled) { background: var(--accent); color: #111; }
+  .btn.primary { background: var(--accent); color: #111; font-weight: 700; }
+  .btn.primary:hover:not(:disabled) { filter: brightness(1.1); }
+  .btn:disabled { opacity: 0.5; cursor: default; }
+  .panel { background: var(--panel); border-radius: 8px; padding: 16px; }
+  .site-switch { display: inline-flex; background: var(--bg); border: 1px solid var(--panel-light); border-radius: 8px; padding: 3px; }
+  .site-switch .tab {
+    background: transparent; color: var(--muted); border: none; border-radius: 6px; padding: 6px 12px;
+    font-size: 14px; font-family: inherit; cursor: pointer; transition: background 0.15s, color 0.15s;
+  }
+  .site-switch .tab:hover:not(.active) { color: var(--text); }
+  .site-switch .tab.active { background: var(--panel-light); color: var(--text); font-weight: 600; }
+  .tab.active { background: var(--panel-light); color: var(--text); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  input[type=text], textarea, select {
+    background: var(--bg); color: var(--text); border: 1px solid var(--panel-light);
+    border-radius: 6px; padding: 9px 10px; font-size: 14px; font-family: inherit;
+  }
+  input[type=text] { flex: 1; min-width: 160px; }
+  textarea { width: 100%; min-height: 140px; resize: vertical; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  label.small { color: var(--muted); font-size: 13px; }
+  .games { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; max-height: 360px; overflow-y: auto; }
+  .game-row {
+    display: grid; grid-template-columns: 90px 1fr 80px 50px 60px; gap: 8px; align-items: center;
+    text-align: left; width: 100%; background: var(--panel-light); border: 1px solid transparent;
+    color: var(--text); border-radius: 6px; padding: 8px 10px; font-size: 13px; cursor: pointer; font-family: inherit;
+  }
+  .game-row:hover { border-color: var(--accent); }
+  .game-row .muted { color: var(--muted); }
+  .res-Won { color: var(--accent); font-weight: 700; }
+  .res-Lost { color: #e06c6c; font-weight: 700; }
+  .res-Draw { color: var(--muted); font-weight: 700; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; border: 1px solid #000; vertical-align: -1px; }
+  .dot.w { background: #f5f5f5; } .dot.b { background: #222; border-color: #777; }
+  .ratings { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; margin-top: 12px;
+    padding: 10px 12px; background: var(--bg); border-radius: 6px; font-size: 14px; }
+  .ratings .who { font-weight: 700; margin-right: 4px; }
+  .ratings .muted { color: var(--muted); font-size: 13px; }
+  .ratings .rating.total { border-left: 1px solid var(--panel-light); padding-left: 14px; }
+  .load-more { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 8px 0 4px; font-size: 13px; }
+  .load-more .muted { color: var(--muted); }
+  .load-more { text-align: center; line-height: 1.5; }
+  .options { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--panel-light); }
+  .status { margin-top: 12px; font-size: 14px; color: var(--muted); min-height: 1.4em; }
+  .status.error { color: #e06c6c; }
+  .progress { height: 8px; background: var(--bg); border-radius: 4px; overflow: hidden; margin-top: 8px; }
+  .progress > div { height: 100%; width: 0; background: var(--accent); transition: width 0.15s; }
+  footer { color: var(--muted); font-size: 12px; text-align: center; padding: 8px 0 0; }
+  footer a { color: var(--muted); }
+  [hidden] { display: none !important; }
+  @media (max-width: 700px) {
+    body { padding: 12px; }
+    .side-panel { width: 100%; }
+    .game-row { grid-template-columns: 74px 1fr 64px 40px; font-size: 12px; }
+    .game-row .tc { display: none; }
+  }
+</style>
+</head>
+<body>
+
+
+<div class="page">
+  <div class="topbar">
+    <h1>&#9822; Chess <span>Analyser</span></h1>
+    <div class="row">
+      <button class="icon-btn" id="btnSound" title="Sounds">&#128266;</button>
+      <label class="small" for="pieceSet">Pieces</label>
+      <select id="pieceSet">
+        <option value="maestro">Maestro</option>
+        <option value="staunty">Staunty</option>
+        <option value="cardinal">Cardinal</option>
+        <option value="california">California</option>
+        <option value="cburnett">Classic</option>
+      </select>
+      <button class="btn" id="btnNew" hidden>&#8592; Analyse another game</button>
+    </div>
+  </div>
+
+  <!-- Start page -->
+  <section class="hero" id="hero">
+    <h2>Free Stockfish analysis of your <span>Chess.com</span> &amp; <span>Lichess</span> games</h2>
+    <p>See your accuracy, best moves, mistakes and blunders for every move or practise against the computer or a friend.
+      Runs right in your browser. No sign-up, nothing to install.</p>
+    <div class="hero-cards">
+      <button class="hero-card" data-mode="games">
+        <span class="icon">&#128269;</span><b>Analyse my games</b>
+        <span class="sub">Load your recent games from Chess.com or Lichess by username.</span>
+      </button>
+      <button class="hero-card" data-mode="pgn">
+        <span class="icon">&#128203;</span><b>Paste a PGN</b>
+        <span class="sub">Review any game instantly perfect for one you just finished.</span>
+      </button>
+      <button class="hero-card" data-mode="play">
+        <span class="icon">&#129302;</span><b>Practise vs computer</b>
+        <span class="sub">8 levels, hints and undo. Never affects your rating.</span>
+      </button>
+      <button class="hero-card" data-mode="friend">
+        <span class="icon">&#129309;</span><b>Play a friend</b>
+        <span class="sub">Two players, one device. The board turns after every move.</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- Step 1: pick a game -->
+  <section class="panel" id="setup">
+    <div class="modes" id="modes">
+    <div id="srcUser" class="mode on">
+      <form class="row" id="userForm" onsubmit="return false">
+        <div class="site-switch" role="group" aria-label="Site">
+          <button type="button" class="tab active" data-src="chesscom">Chess.com</button>
+          <button type="button" class="tab" data-src="lichess">Lichess</button>
+        </div>
+        <input type="text" id="username" placeholder="Your username" autocomplete="off" spellcheck="false">
+        <button class="btn primary" type="submit" id="btnLoad">Load games</button>
+      </form>
+      <div class="ratings" id="ratings" hidden></div>
+      <div class="games" id="games"></div>
+    </div>
+
+    <div id="srcPgn" class="mode">
+      <textarea id="pgnText" placeholder="Paste a PGN here…"></textarea>
+      <div class="row" style="margin-top:8px">
+        <input type="text" id="pgnName" placeholder="Your name in this game (optional, puts your side at the bottom)" spellcheck="false">
+        <button class="btn primary" id="btnPgn">Analyse</button>
+      </div>
+    </div>
+
+    <div id="srcPlay" class="mode">
+      <p class="play-intro">These games stay on this site and never affect your Chess.com or Lichess rating.</p>
+      <div class="play-options">
+        <!-- opponent is chosen by the "Practise vs computer" / "Play a friend" cards -->
+        <select id="playMode" hidden>
+          <option value="computer">Computer (Stockfish)</option>
+          <option value="friend">Friend on this device</option>
+        </select>
+        <label class="small" for="playLevel" id="playLevelRow">Level</label>
+        <select id="playLevel"></select>
+        <label class="small" for="playColour" id="playColourRow">You play</label>
+        <select id="playColour">
+          <option value="white">White</option>
+          <option value="black">Black</option>
+          <option value="random">Random</option>
+        </select>
+        <label class="small" id="playAutoFlipRow" style="grid-column: 1 / -1">
+          <input type="checkbox" id="playAutoFlip" checked> Turn the board after every move, so each player sees it from their side
+        </label>
+        <label class="small" for="playSpeed" id="playSpeedRow">Computer speed</label>
+        <select id="playSpeed">
+          <option value="fast">Fast</option>
+          <option value="normal">Normal (1–2 s)</option>
+          <option value="slow">Slow (2–4 s)</option>
+        </select>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn primary" id="btnPlayStart">Start game</button>
+        <button class="btn" id="btnPlayResume" hidden>Resume last game</button>
+      </div>
+    </div>
+
+    </div>
+
+    <div class="options row" id="analysisOptions">
+      <label class="small" for="depth">Analysis depth</label>
+      <select id="depth">
+        <option value="10">Quick (10)</option>
+        <option value="14" selected>Normal (14)</option>
+        <option value="18">Deep (18, slow)</option>
+      </select>
+    </div>
+    <div class="status" id="status"></div>
+    <div class="progress" id="progress" hidden><div id="progressBar"></div></div>
+  </section>
+
+  <!-- Step 2: the review -->
+  <section id="viewer" hidden>
+    <div class="app">
+      <div class="board-col">
+      <div class="player-bar with-eval" id="barTop"></div>
+      <div class="board-wrap">
+        <div class="eval-bar">
+          <div class="eval-fill" id="evalFill"></div>
+          <div class="eval-label" id="evalLabel">0.0</div>
+        </div>
+        <div class="board-holder" id="boardHolder">
+          <div class="board" id="board"></div>
+          <svg class="draw-layer" id="drawLayer" viewBox="0 0 8 8" aria-hidden="true"></svg>
+          <div class="promo" id="promo" hidden></div>
+        </div>
+      </div>
+      <div class="player-bar with-eval" id="barBottom"></div>
+      </div>
+
+      <div class="side-panel">
+        <div class="header-info" id="headerInfo"></div>
+        <div class="caption" id="caption"></div>
+        <div class="controls">
+          <button id="btnFirst" title="First (Home)">&#171;</button>
+          <button id="btnPrev" title="Previous (&larr;)">&#8249;</button>
+          <button id="btnNext" title="Next (&rarr;)">&#8250;</button>
+          <button id="btnLast" title="Last (End)">&#187;</button>
+          <button id="btnFlip" title="Flip board (F)">&#8645;</button>
+          <button id="btnBestArrow" class="on" title="Show the engine's best move as an arrow (B)">&#10140;</button>
+        </div>
+        <div class="draw-hint">Move pieces to try your own line. Right-click + drag to draw arrows, right-click a square to mark it (Shift = blue, Ctrl = red). The green arrow is the engine's best move. Left-click clears drawings.</div>
+        <div class="var-box" id="varBox" hidden></div>
+        <div class="movelist" id="moveList"></div>
+        <div class="summary" id="summary"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Play: practice games -->
+  <section id="play" hidden>
+    <div class="app">
+      <div class="board-col">
+      <div class="player-bar" id="playBarTop"></div>
+      <div class="board-wrap">
+        <div class="board-holder" id="playHolder">
+          <div class="board" id="playBoard"></div>
+          <svg class="draw-layer" id="playDraw" viewBox="0 0 8 8" aria-hidden="true"></svg>
+          <div class="promo" id="playPromo" hidden></div>
+        </div>
+      </div>
+      <div class="player-bar" id="playBarBottom"></div>
+      </div>
+      <div class="side-panel">
+        <div class="header-info" id="playInfo"></div>
+        <div class="caption" id="playStatus"></div>
+        <div class="controls">
+          <button id="btnPlayFirst" title="Start (Home)">&#171;</button>
+          <button id="btnPlayPrev" title="Previous move (&larr;)">&#8249;</button>
+          <button id="btnPlayNext" title="Next move (&rarr;)">&#8250;</button>
+          <button id="btnPlayLast" title="Back to the game (End)">&#187;</button>
+        </div>
+        <div class="play-buttons">
+          <button class="btn" id="btnPlayUndo" title="Take back your last move">&#8630; Undo</button>
+          <button class="btn" id="btnPlayHint" title="Highlight the best move">&#128161; Hint</button>
+          <button class="btn" id="btnPlayFlip" title="Flip board">&#8645; Flip</button>
+          <button class="btn" id="btnPlayAutoFlip" title="Turn the board after every move" hidden>&#10227; Auto-flip on</button>
+          <button class="btn" id="btnPlayDraw" title="Both players agree to a draw" hidden>&#189; Draw</button>
+          <button class="btn" id="btnPlayResign" title="Give up this game">&#9873; Resign</button>
+        </div>
+        <div class="row small-row" id="playSpeedLiveRow">
+          <label class="small" for="playSpeedLive">Computer speed</label>
+          <select id="playSpeedLive">
+            <option value="fast">Fast</option>
+            <option value="normal">Normal</option>
+            <option value="slow">Slow</option>
+          </select>
+        </div>
+        <div class="draw-hint">Right-click + drag for arrows, right-click a square to circle it (Shift = blue, Ctrl = red).</div>
+        <div class="movelist" id="playMoves"></div>
+        <div class="row">
+          <button class="btn primary" id="btnPlayAnalyse">Analyse this game</button>
+          <button class="btn" id="btnPlayNew">New game</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="support">
+    <a href="https://paypal.me/DanushVenkatesh"
+       target="_blank" rel="noopener"><svg class="heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 8 3.6 4.5 7.1 4.5c2 0 3.6 1.1 4.9 3 1.3-1.9 2.9-3 4.9-3 3.5 0 5.7 3.5 4.4 6.8-1.8 4.6-9.3 9.2-9.3 9.2z"/></svg>Enjoying it? Support this project via <span class="pp">PayPal</span></a>
+  </div>
+  <footer>
+    Analysis runs in your browser with <a href="https://github.com/nmrugg/stockfish.js">Stockfish.js</a> (GPLv3) ·
+    games from the public Chess.com and Lichess APIs ·
+    pieces from <a href="https://github.com/lichess-org/lila">Lichess</a> (<a href="pieces/LICENSES.md">credits</a>) ·
+    <a href="https://github.com/Danush68/Chess_analyser">source code</a>
+  </footer>
+</div>
+
+<script type="module" src="app.js"></script>
+<script>
+  // If app.js can't run (most often because the page was opened straight from
+  // disk), say so instead of leaving a page that silently does nothing.
+  (function () {
+    var msg = location.protocol === 'file:'
+      ? 'This page has to be opened through a web server, not from a file on disk. ' +
+        'Use the GitHub Pages link, or run "python -m http.server --directory docs" ' +
+        'and open http://localhost:8000'
+      : 'The app could not start. Try reloading the page (Ctrl+F5).';
+    function check() {
+      if (window.__appStarted) return;
+      var st = document.getElementById('status');
+      st.textContent = msg;
+      st.classList.add('error');
+    }
+    if (location.protocol === 'file:') check();
+    else window.addEventListener('load', function () { setTimeout(check, 1500); });
+  })();
+</script>
+</body>
+</html>

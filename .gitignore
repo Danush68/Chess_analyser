@@ -1,0 +1,21 @@
+# Python cache
+__pycache__/
+*.pyc
+
+# Local settings and generated output (recreated automatically)
+config.json
+game_review.html
+
+# Built .exe files (PyInstaller)
+build/
+dist/
+*.exe
+
+# Editor / OS files
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Cloudflare tooling
+.wrangler/
+node_modules/
