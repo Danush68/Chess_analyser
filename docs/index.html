@@ -150,7 +150,44 @@
   .summary-table tbody tr:last-child td { padding-bottom: 12px; }
   .opening { font-size: 13px; }
   .play-intro { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
-  .play-options { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; max-width: 420px; }
+  .play-options { display: grid; grid-template-columns: auto 1fr; gap: 10px 14px; align-items: center; max-width: 440px; }
+  .play-options input[type=text] { min-width: 0; width: 100%; box-sizing: border-box; }
+  .play-options label.small:not(#playAutoFlipRow) { white-space: nowrap; }
+  /* "Online" / "Same device" cards */
+  .choice-cards { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 4px; }
+  .choice-cards[hidden] { display: none; }
+  .choice {
+    display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 10px; align-items: center;
+    text-align: left; padding: 12px 14px; border-radius: 10px; cursor: pointer; font-family: inherit;
+    background: var(--bg); border: 1.5px solid var(--panel-light); color: var(--text);
+    transition: border-color .15s, background .15s, transform .1s;
+  }
+  .choice:hover { border-color: #5a5a5a; }
+  .choice:active { transform: scale(.98); }
+  .choice svg { grid-row: 1 / 3; width: 24px; height: 24px; fill: none; stroke: var(--muted); stroke-width: 1.8;
+    stroke-linecap: round; stroke-linejoin: round; transition: stroke .15s; }
+  .choice .t { font-weight: 700; font-size: 15px; }
+  .choice .s { font-size: 12.5px; color: var(--muted); }
+  .choice.on { border-color: var(--accent); background: rgba(129, 182, 76, .08); }
+  .choice.on svg { stroke: var(--accent); }
+  /* White / Random / Black */
+  .seg { display: inline-flex; background: var(--bg); border: 1px solid var(--panel-light); border-radius: 8px; padding: 3px; gap: 2px; justify-self: start; }
+  .seg[hidden] { display: none; }
+  .seg button {
+    display: inline-flex; align-items: center; gap: 7px; background: transparent; color: var(--muted); border: none;
+    border-radius: 6px; padding: 7px 12px; font-size: 14px; font-family: inherit; cursor: pointer; transition: background .15s, color .15s;
+  }
+  .seg button:hover:not(.on) { color: var(--text); }
+  .seg button.on { background: var(--panel-light); color: var(--text); font-weight: 600; }
+  .seg .pc { width: 13px; height: 13px; border-radius: 3px; border: 1px solid #000; }
+  .seg .pc.w { background: #f0f0f0; }
+  .seg .pc.b { background: #1a1a1a; border-color: #777; }
+  .seg .pc.r { background: linear-gradient(135deg, #f0f0f0 50%, #1a1a1a 50%); }
+  @media (max-width: 480px) {
+    .choice { padding: 10px; column-gap: 8px; }
+    .choice .s { font-size: 12px; }
+    .seg button { padding: 7px 9px; }
+  }
   .play-buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: 6px; }
   .play-buttons .btn { padding: 9px 6px; font-size: 13px; }
   .play-buttons .btn.on { color: var(--accent); }
@@ -575,21 +612,36 @@
           <option value="computer">Computer (Stockfish)</option>
           <option value="friend">Friend on this device</option>
         </select>
-        <label class="small" for="playWhere" id="playWhereRow">Your friend is</label>
-        <select id="playWhere">
-          <option value="online">Somewhere else: send a link</option>
-          <option value="local">Here: share this device</option>
+        <!-- where the friend is: two cards driving this hidden select -->
+        <select id="playWhere" hidden>
+          <option value="online">Online</option>
+          <option value="local">Same device</option>
         </select>
+        <div class="choice-cards" id="playWhereChoice" role="radiogroup" aria-label="Where is your friend?">
+          <button type="button" class="choice" data-where="online" role="radio">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
+            <span class="t">Online</span><span class="s">Send your friend a link</span>
+          </button>
+          <button type="button" class="choice" data-where="local" role="radio">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+            <span class="t">Same device</span><span class="s">Take turns on this screen</span>
+          </button>
+        </div>
         <label class="small" for="playName" id="playNameRow">Your name</label>
-        <input id="playName" maxlength="24" placeholder="Shown to your friend" autocomplete="nickname">
+        <input type="text" id="playName" maxlength="24" placeholder="Shown to your friend" autocomplete="nickname">
         <label class="small" for="playLevel" id="playLevelRow">Level</label>
         <select id="playLevel"></select>
         <label class="small" for="playColour" id="playColourRow">You play</label>
-        <select id="playColour">
+        <select id="playColour" hidden>
           <option value="white">White</option>
           <option value="black">Black</option>
           <option value="random">Random</option>
         </select>
+        <div class="seg" id="playColourSeg" role="radiogroup" aria-label="You play">
+          <button type="button" data-colour="white" role="radio"><span class="pc w"></span>White</button>
+          <button type="button" data-colour="random" role="radio"><span class="pc r"></span>Random</button>
+          <button type="button" data-colour="black" role="radio"><span class="pc b"></span>Black</button>
+        </div>
         <label class="small" id="playAutoFlipRow" style="grid-column: 1 / -1">
           <input type="checkbox" id="playAutoFlip" checked> Turn the board after every move, so each player sees it from their side
         </label>

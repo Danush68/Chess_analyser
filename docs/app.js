@@ -1761,14 +1761,18 @@ selectSource(recall('activeView') === 'play' ? 'play' : (recall('lastSite') || '
 // so switching between "Practise vs computer" and "Play a friend" doesn't move anything
 function reservePlayHeight() {
   const sel = $('playMode');
-  const prev = sel.value;
+  const where = $('playWhere');
+  const prev = sel.value, prevWhere = where.value;
   let tallest = 0;
-  for (const v of ['computer', 'friend']) {
+  // measure every variant of the play settings (computer, friend online, friend on this device)
+  for (const [v, w] of [['computer', prevWhere], ['friend', 'online'], ['friend', 'local']]) {
     sel.value = v;
+    where.value = w;
     sel.dispatchEvent(new Event('change'));
     tallest = Math.max(tallest, $('srcPlay').getBoundingClientRect().height);
   }
   sel.value = prev;
+  where.value = prevWhere;
   sel.dispatchEvent(new Event('change'));
   $('modes').style.minHeight = Math.ceil(tallest) + 'px';
 }

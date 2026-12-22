@@ -865,8 +865,19 @@ export function setupPlay(api) {
     const computer = $('playMode').value === 'computer';
     const onlineChosen = !computer && $('playWhere').value === 'online';
     for (const id of ['playLevelRow', 'playLevel', 'playSpeedRow', 'playSpeed']) $(id).hidden = !computer;
-    for (const id of ['playColourRow', 'playColour']) $(id).hidden = !computer && !onlineChosen;
-    for (const id of ['playWhereRow', 'playWhere']) $(id).hidden = computer;
+    for (const id of ['playColourRow', 'playColourSeg']) $(id).hidden = !computer && !onlineChosen;
+    $('playWhereChoice').hidden = computer;
+    // show which card / colour is picked
+    for (const b of document.querySelectorAll('#playWhereChoice .choice')) {
+      const on = b.dataset.where === $('playWhere').value;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', on);
+    }
+    for (const b of document.querySelectorAll('#playColourSeg button')) {
+      const on = b.dataset.colour === $('playColour').value;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', on);
+    }
     for (const id of ['playNameRow', 'playName']) $(id).hidden = !onlineChosen;
     $('btnPlayStart').textContent = onlineChosen ? 'Create game link' : 'Start game';
     $('btnPlayResume').classList.toggle('force-hidden', onlineChosen);
@@ -891,6 +902,13 @@ export function setupPlay(api) {
   $('playName').value = recall('playName') || recall('user-chesscom') || recall('user-lichess') || '';
   syncModeOptions();
   for (const id of ['playMode', 'playLevel', 'playColour', 'playSpeed', 'playAutoFlip', 'playWhere', 'playName']) $(id).onchange = syncModeOptions;
+  // the cards and colour buttons just set the hidden selects
+  for (const b of document.querySelectorAll('#playWhereChoice .choice')) {
+    b.onclick = () => { $('playWhere').value = b.dataset.where; syncModeOptions(); };
+  }
+  for (const b of document.querySelectorAll('#playColourSeg button')) {
+    b.onclick = () => { $('playColour').value = b.dataset.colour; syncModeOptions(); };
+  }
   // speed can also be changed during a game
   $('playSpeedLive').onchange = () => {
     if (settings) { settings.speed = $('playSpeedLive').value; save(); }
