@@ -29,7 +29,10 @@
     --light-sq: #eeeed2;
     --dark-sq: #769656;
     --lastmove: rgba(255, 255, 51, 0.5);
-    --sq: min(64px, calc((100vw - 78px) / 8));
+    /* one board square. Phones: the board fills the width. Bigger screens: it grows with the
+       window (height and width) up to 100px a square, leaving room for the side panel */
+    --sq: min(calc((100vw - 78px) / 8),
+              max(64px, min(calc((100vh - 230px) / 8), calc((100vw - 480px) / 8), 100px)));
   }
   * { box-sizing: border-box; }
   body {
@@ -338,7 +341,7 @@
   }
   .coord {
     position: absolute;
-    font-size: 10px;
+    font-size: max(10px, calc(var(--sq) * 0.15));
     font-weight: 700;
     z-index: 1;
   }
@@ -470,6 +473,8 @@
 
   /* ---- website additions ---- */
   .page { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  /* review and play screens: as wide as the (bigger) board + the side panel */
+  .page:has(#viewer:not([hidden])), .page:has(#play:not([hidden])) { max-width: max(960px, calc(var(--sq) * 8 + 392px)); }
   .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .topbar h1 { margin: 0; font-size: 22px; }
   .topbar h1 span { color: var(--accent); }
