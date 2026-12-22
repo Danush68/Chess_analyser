@@ -6,6 +6,7 @@ import { Chess } from './vendor/chess.js';
 import { setupPlay } from './play.js';
 import { playSound, soundForSan, soundsOn, setSoundsOn } from './sounds.js';
 import { renderPlayerBar } from './captured.js';
+import { hasSeat } from './online.js';
 
 const ENGINE_PATH = 'engine/stockfish-19-lite-single.js';
 const GAME_LIST_LIMIT = 20;   // games fetched per page ("Load more" gets the next page)
@@ -1777,6 +1778,32 @@ window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => { $('modes').style.minHeight = ''; reservePlayHeight(); }, 150);
 });
+// Someone opening a friend's game link for the first time: ask their name, then join
+function askNameThenJoin(room) {
+  const dlg = $('joinDialog');
+  const input = $('joinName');
+  input.value = recall('playName') || recall('user-chesscom') || recall('user-lichess') || '';
+  let joined = false;
+  const join = () => {
+    if (joined) return;
+    joined = true;
+    const name = input.value.trim().slice(0, 24);
+    if (name) {
+      store('playName', name);
+      $('playName').value = name;
+    }
+    if (dlg.open) dlg.close();
+    play.joinOnline(room);
+  };
+  $('joinForm').onsubmit = (e) => { e.preventDefault(); join(); };
+  dlg.addEventListener('close', join, { once: true });   // Esc also joins, just without a new name
+  if (typeof dlg.showModal === 'function') {
+    dlg.showModal();
+    input.focus();
+    input.select();
+  } else join();   // very old browser: no pop-up, join straight away
+}
+
 const lastView = recall('activeView');
 // a link to an online game (danushchess.de/?game=...) opens that game straight away
 const linkedGame = new URLSearchParams(location.search).get('game');
@@ -1784,7 +1811,8 @@ if (linkedGame && /^[a-z0-9]{8}$/.test(linkedGame)) {
   $('playMode').value = 'friend';
   $('playMode').dispatchEvent(new Event('change'));
   selectSource('play');
-  play.joinOnline(linkedGame);
+  if (hasSeat(linkedGame)) play.joinOnline(linkedGame);   // your own game, or coming back: straight in
+  else askNameThenJoin(linkedGame);
 } else if (lastView === 'play') play.resume();
 else if (lastView !== 'setup') restoreLastReview();
 window.__appStarted = true;

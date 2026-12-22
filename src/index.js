@@ -123,10 +123,14 @@ export class GameRoom extends DurableObject {
     let seat = room.white.token && room.white.token === token ? 'w'
       : room.black.token && room.black.token === token ? 'b' : null;
 
-    // A second tab of the same browser while the first one is still connected: a new person
-    if (seat && fresh && this.online(seat)) seat = null;
+    // The same player opening the game in a second tab while the first is still connected:
+    // that tab just watches (it must never take the seat that is waiting for the friend)
+    let secondTab = false;
+    if (seat && fresh && this.online(seat)) { seat = 'spectator'; secondTab = true; }
 
-    if (seat) {
+    if (secondTab) {
+      // nothing to change in the room
+    } else if (seat) {
       // same player again (refresh, reconnect): the old connection, if any, is replaced
       for (const ws of this.sockets(seat)) {
         if (this.info(ws).token === token) {

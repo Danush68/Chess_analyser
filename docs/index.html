@@ -157,6 +157,18 @@
   #playAutoFlipRow { display: flex; gap: 8px; align-items: center; cursor: pointer; }
   #playAutoFlipRow[hidden] { display: none; }
   .force-hidden { display: none !important; }
+  /* "What's your name?" box when opening a friend's game link */
+  .join-dialog {
+    border: 1px solid #444; border-radius: 12px; padding: 22px 22px 18px; width: min(360px, calc(100vw - 32px));
+    background: var(--panel, #262421); color: inherit; box-shadow: 0 20px 60px rgba(0,0,0,.6);
+  }
+  .join-dialog::backdrop { background: rgba(0,0,0,.6); backdrop-filter: blur(2px); }
+  .join-dialog[open] { animation: join-in .25s ease-out; }
+  @keyframes join-in { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+  .join-dialog h3 { margin: 0 0 6px; font-size: 20px; }
+  .join-dialog p { margin: 0 0 14px; color: var(--muted); font-size: 14px; line-height: 1.45; }
+  .join-dialog input { width: 100%; box-sizing: border-box; font-size: 16px; padding: 10px 12px; }
+  .join-dialog .btn { width: 100%; margin-top: 12px; padding: 11px; font-size: 15px; }
   /* online games */
   .share-link { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
   .share-link input { flex: 1 1 180px; min-width: 0; font-size: 13px; padding: 8px 10px; }
@@ -593,6 +605,14 @@
         <button class="btn" id="btnPlayResume" hidden>Resume last game</button>
       </div>
       <div class="net-error" id="playOnlineError"></div>
+      <dialog class="join-dialog" id="joinDialog">
+        <form method="dialog" id="joinForm">
+          <h3>&#9822; You're invited to a game</h3>
+          <p>Your friend is waiting for you on the board. What's your name?</p>
+          <input id="joinName" maxlength="24" placeholder="Your name" autocomplete="nickname" aria-label="Your name">
+          <button class="btn primary" id="btnJoin" value="join">Join game</button>
+        </form>
+      </dialog>
     </div>
 
     </div>

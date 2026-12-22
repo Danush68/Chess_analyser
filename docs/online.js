@@ -13,6 +13,9 @@ function tokenFor(room) {
   return { token: '', fresh: false };
 }
 
+// Has this browser been in this game before (as its creator or a player)?
+export const hasSeat = (room) => !!tokenFor(room).token;
+
 export function rememberToken(room, token) {
   try {
     sessionStorage.setItem('online-' + room, token);
