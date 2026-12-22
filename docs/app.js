@@ -397,6 +397,7 @@ function chessComGame(g, username) {
     pgn: g.pgn,
     color: isWhite ? 'White' : 'Black',
     opponent: opp?.username || '?',
+    me: me?.username || username,
     result: CHESSCOM_RESULTS[me?.result] || me?.result || '?',
     date: g.end_time ? new Date(g.end_time * 1000).toISOString().slice(0, 10) : '?',
     timeClass: g.time_class || '',
@@ -684,6 +685,11 @@ function gameRow(g, site) {
       opponent: g.opponent, url: g.url, endTime: g.endTime, timeClass: g.timeClass,
       color: g.color === 'White' ? 'Black' : 'White', rating: g.oppRating,
     } : null,
+    // your own change, when your previous game of this kind isn't among the loaded games
+    myLookup: site === 'Chess.com' && g.rated && g.url && g.myRating && g.myDiff == null ? {
+      opponent: g.me || '', url: g.url, endTime: g.endTime, timeClass: g.timeClass,
+      color: g.color, rating: g.myRating,
+    } : null,
   });
   return btn;
 }
@@ -804,11 +810,18 @@ function cachePut(key, data) {
 // Chess.com doesn't say how much your opponent's rating changed. Their rating before the game is
 // their rating after their previous rated game of the same time control, so look that up in their
 // own monthly archives (in the background: the review opens straight away and updates when known).
-const oppDiffCache = new Map();   // game url -> change
+const oppDiffCache = new Map();   // game url + player -> change
 async function fillOpponentDiff(data) {
-  const L = data.siteInfo?.oppLookup;
-  if (!L || data.siteInfo.ratingDiff?.[L.color] != null) return;
-  let diff = oppDiffCache.get(L.url);
+  // the opponent's change, and yours if it wasn't known from the game list
+  for (const L of [data.siteInfo?.oppLookup, data.siteInfo?.myLookup]) {
+    if (L && L.opponent) await fillOneDiff(data, L);
+  }
+}
+
+async function fillOneDiff(data, L) {
+  if (data.siteInfo.ratingDiff?.[L.color] != null) return;
+  const key = L.url + '|' + L.opponent.toLowerCase();
+  let diff = oppDiffCache.get(key);
   if (diff == null) {
     try {
       const u = encodeURIComponent(L.opponent.toLowerCase());
@@ -819,23 +832,23 @@ async function fillOpponentDiff(data) {
       const month = `https://api.chess.com/pub/player/${u}/games/${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
       const games = newestFirst((await getJson(month)).games || []);
       const at = games.findIndex((g) => g.url === L.url);
-      if (at < 0) { console.info('Opponent rating: game not in their archive yet'); return; }
+      if (at < 0) { console.info(`Rating change (${L.opponent}): game not in the archive yet`); return; }
       let prev = games[at + 1];
       if (!prev) {
-        // their previous game of this kind is in an earlier month: try up to 3 of their months
+        // the previous game of this kind is in an earlier month: look back up to 12 months
         const { archives = [] } = await getJson(`https://api.chess.com/pub/player/${u}/games/archives`);
-        const earlier = archives.filter((x) => x < month).slice(-3).reverse();
+        const earlier = archives.filter((x) => x < month).slice(-12).reverse();
         for (const m of earlier) {
           prev = newestFirst((await getJson(m)).games || [])[0];
           if (prev) break;
         }
       }
       const before = prev && ofPlayer(prev)?.rating;
-      if (!before) { console.info('Opponent rating: no earlier rated game found'); return; }
+      if (!before) { console.info(`Rating change (${L.opponent}): no earlier rated game found`); return; }
       diff = Number(L.rating) - before;
-      oppDiffCache.set(L.url, diff);
+      oppDiffCache.set(key, diff);
     } catch (err) {                             // a bonus: never break the review over it
-      console.info('Opponent rating lookup failed:', err.message);
+      console.info(`Rating change lookup (${L.opponent}) failed:`, err.message);
       return;
     }
   }
@@ -857,6 +870,7 @@ async function startAnalysis(pgn, flip, info = null) {
     ratingDiff: fromPgn || info?.ratingDiff || null,
     eloBefore: !!fromPgn,   // Lichess style: Elo headers are before the game
     oppLookup: fromPgn ? null : info?.oppLookup || null,
+    myLookup: fromPgn ? null : info?.myLookup || null,
   };
   const key = cacheKey(pgn, $('depth').value);
   const cached = cacheGet(key);
