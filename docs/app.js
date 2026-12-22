@@ -948,7 +948,7 @@ function showReview(data, flip, view = null) {
 function backToSetup() {
   $('viewer').hidden = true;
   $('play').hidden = true;
-  if (play) play.stopThinking();
+  if (play) { play.stopThinking(); play.leave(); }
   $('setup').hidden = false;
   $('hero').hidden = false;
   $('btnNew').hidden = true;
@@ -1778,6 +1778,13 @@ window.addEventListener('resize', () => {
   resizeTimer = setTimeout(() => { $('modes').style.minHeight = ''; reservePlayHeight(); }, 150);
 });
 const lastView = recall('activeView');
-if (lastView === 'play') play.resume();
+// a link to an online game (danushchess.de/?game=...) opens that game straight away
+const linkedGame = new URLSearchParams(location.search).get('game');
+if (linkedGame && /^[a-z0-9]{8}$/.test(linkedGame)) {
+  $('playMode').value = 'friend';
+  $('playMode').dispatchEvent(new Event('change'));
+  selectSource('play');
+  play.joinOnline(linkedGame);
+} else if (lastView === 'play') play.resume();
 else if (lastView !== 'setup') restoreLastReview();
 window.__appStarted = true;

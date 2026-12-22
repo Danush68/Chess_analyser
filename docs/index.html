@@ -156,6 +156,15 @@
   .play-buttons .btn.on { color: var(--accent); }
   #playAutoFlipRow { display: flex; gap: 8px; align-items: center; cursor: pointer; }
   #playAutoFlipRow[hidden] { display: none; }
+  .force-hidden { display: none !important; }
+  /* online games */
+  .share-link { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+  .share-link input { flex: 1 1 180px; min-width: 0; font-size: 13px; padding: 8px 10px; }
+  .share-link .btn { padding: 8px 12px; font-size: 13px; }
+  .online-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #777; margin-left: 4px; vertical-align: 1px; }
+  .online-dot.on { background: #81b64c; box-shadow: 0 0 4px #81b64c; }
+  .net-error { color: #e05a4f; font-size: 13px; min-height: 0; }
+  #playOnlineError:not(:empty) { margin-top: 8px; }
   .sq.hinted::before { content: ''; position: absolute; inset: 0; background: rgba(80, 180, 80, 0.55); }
   #play .movelist { min-height: 120px; }
   #play .movesan { cursor: pointer; }
@@ -517,7 +526,7 @@
       </button>
       <button class="hero-card" data-mode="friend">
         <span class="icon">&#129309;</span><b>Play a friend</b>
-        <span class="sub">Two players, one device. The board turns after every move.</span>
+        <span class="sub">Send a link and play online, or share one device.</span>
       </button>
     </div>
   </section>
@@ -554,6 +563,13 @@
           <option value="computer">Computer (Stockfish)</option>
           <option value="friend">Friend on this device</option>
         </select>
+        <label class="small" for="playWhere" id="playWhereRow">Your friend is</label>
+        <select id="playWhere">
+          <option value="online">Somewhere else: send a link</option>
+          <option value="local">Here: share this device</option>
+        </select>
+        <label class="small" for="playName" id="playNameRow">Your name</label>
+        <input id="playName" maxlength="24" placeholder="Shown to your friend" autocomplete="nickname">
         <label class="small" for="playLevel" id="playLevelRow">Level</label>
         <select id="playLevel"></select>
         <label class="small" for="playColour" id="playColourRow">You play</label>
@@ -576,6 +592,7 @@
         <button class="btn primary" id="btnPlayStart">Start game</button>
         <button class="btn" id="btnPlayResume" hidden>Resume last game</button>
       </div>
+      <div class="net-error" id="playOnlineError"></div>
     </div>
 
     </div>

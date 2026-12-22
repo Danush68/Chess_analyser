@@ -1,7 +1,9 @@
-// Play mode: practise against Stockfish (or a friend on the same device).
+// Play mode: practise against Stockfish, a friend on the same device, or a friend online
+// (through a link; the moves go through our own server, see online.js and src/index.js).
 // Nothing here talks to Chess.com or Lichess, so these games never affect a rating.
 
 import { renderPlayerBar } from './captured.js';
+import { createRoom, connectRoom } from './online.js';
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 
@@ -50,6 +52,10 @@ export function setupPlay(api) {
   let drawFrom = null;      // right-button drag start square
   let drawPreview = null;
   let flipTimer = null;
+  // online games: { room, conn, status, state (last from server), you ('w'|'b'|'spectator'),
+  //                 error, fatal, resignArmed }
+  let net = null;
+  const online = () => !!settings && settings.mode === 'online';
 
   // ---------------- engine (its own copy, so it never disturbs analysis) ----------------
   function engineJob(fn) {
@@ -135,12 +141,22 @@ export function setupPlay(api) {
   function isYourTurn() {
     if (!game) return false;
     if (settings.mode === 'friend') return true;
+    if (online()) {
+      const s = net && net.state;
+      return !!s && net.status === 'connected' && !net.fatal && s.players.w.joined && s.players.b.joined &&
+        net.you === game.turn();
+    }
     return (game.turn() === 'w') === settings.youWhite;
   }
 
   function names() {
     const me = recall('user-chesscom') || recall('user-lichess') || 'You';
     if (settings.mode === 'friend') return { w: 'White', b: 'Black' };
+    if (online()) {
+      const pl = net && net.state && net.state.players;
+      const nm = (c, fallback) => (!pl ? fallback : !pl[c].joined ? 'Waiting for friend…' : pl[c].name || fallback);
+      return { w: nm('w', 'White'), b: nm('b', 'Black') };
+    }
     const cpu = `Stockfish (${LEVELS[settings.level].name})`;
     return settings.youWhite ? { w: me, b: cpu } : { w: cpu, b: me };
   }
@@ -166,7 +182,7 @@ export function setupPlay(api) {
   }
 
   function save() {
-    if (!game) return;
+    if (!game || online()) return;     // online games live on the server
     store('playGame', JSON.stringify({ settings, moves: game.history(), over }));
   }
 
@@ -176,6 +192,15 @@ export function setupPlay(api) {
     viewPly = null;
     drawings = { arrows: [], marks: [] };
     const hist = game.history();
+    if (online()) {
+      // send it; the server checks it and tells both players
+      const m = game.history({ verbose: true }).pop();
+      net.conn.send({ t: 'move', uci: m.from + m.to + (m.promotion || ''), ply: hist.length - 1 });
+      checkOver();
+      playSound(over ? 'end' : soundForSan(hist[hist.length - 1]));
+      render();
+      return;
+    }
     checkOver();
     playSound(over ? 'end' : soundForSan(hist[hist.length - 1]));
     save();
@@ -187,6 +212,7 @@ export function setupPlay(api) {
   }
 
   function start(newSettings, moves = [], savedOver = null) {
+    leaveOnline();
     thinkToken++;
     thinking = false;
     settings = newSettings;
@@ -230,6 +256,18 @@ export function setupPlay(api) {
 
   function resign() {
     if (!game || over) return;
+    if (online()) {
+      // two clicks, so a slip of the finger doesn't end a game against a friend
+      if (!net.resignArmed) {
+        net.resignArmed = true;
+        renderPanel();
+        setTimeout(() => { if (net) { net.resignArmed = false; renderPanel(); } }, 3000);
+        return;
+      }
+      net.resignArmed = false;
+      net.conn.send({ t: 'resign' });
+      return;
+    }
     thinkToken++;
     thinking = false;
     const loser = settings.mode === 'computer' ? (settings.youWhite ? 'w' : 'b') : game.turn();
@@ -241,6 +279,7 @@ export function setupPlay(api) {
   }
 
   function agreeDraw() {
+    if (online()) { if (!over) net.conn.send({ t: 'draw' }); return; }
     if (!game || over || settings.mode !== 'friend') return;
     over = { result: '1/2-1/2', winner: null, reason: 'agreement' };
     save();
@@ -253,7 +292,8 @@ export function setupPlay(api) {
     const pgnGame = new Chess();
     for (const san of game.history()) pgnGame.move(san);
     const d = new Date();
-    pgnGame.setHeader('Event', settings.mode === 'computer' ? `Practice vs ${n[settings.youWhite ? 'b' : 'w']}` : 'Practice game');
+    pgnGame.setHeader('Event', settings.mode === 'computer' ? `Practice vs ${n[settings.youWhite ? 'b' : 'w']}`
+      : online() ? 'Online game on danushchess.de' : 'Practice game');
     pgnGame.setHeader('Date', `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`);
     pgnGame.setHeader('White', n.w);
     pgnGame.setHeader('Black', n.b);
@@ -262,6 +302,166 @@ export function setupPlay(api) {
       pgnGame.setHeader('Termination', over.winner ? `${n[over.winner]} won by ${over.reason}` : `Game drawn by ${over.reason}`);
     }
     onAnalyse(pgnGame.pgn(), flip);
+  }
+
+  // ---------------- online games ----------------
+  const uciOf = (m) => m.from + m.to + (m.promotion || '');
+  const moveOf = (u) => ({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] || undefined });
+  const myName = () => (recall('playName') || recall('user-chesscom') || recall('user-lichess') || '').slice(0, 24);
+  const gameLink = (room) => `${location.origin}${location.pathname}?game=${room}`;
+
+  function setUrl(room) {
+    const url = room ? `${location.pathname}?game=${room}` : location.pathname;
+    try { history.replaceState(null, '', url); } catch { /* file:// etc. */ }
+  }
+
+  function leaveOnline() {
+    if (!net) return;
+    net.conn.close();
+    net = null;
+    setUrl(null);
+  }
+
+  // Start (or rejoin) an online game; the room must already exist on the server
+  function joinOnline(room) {
+    leaveOnline();
+    thinkToken++;
+    thinking = false;
+    settings = { mode: 'online', room };
+    game = new Chess();
+    over = null;
+    flip = false;
+    selected = null; hint = null; promo = null; viewPly = null; slide = null;
+    drawings = { arrows: [], marks: [] };
+    net = { room, status: 'connecting', state: null, you: null, error: '', fatal: '', resignArmed: false };
+    net.conn = connectRoom(room, myName(), {
+      onStatus(st) { if (net && net.room === room) { net.status = st; renderPanel(); } },
+      onMessage(msg) { if (net && net.room === room) onNetMessage(msg); },
+    });
+    setUrl(room);
+    store('activeView', 'play');
+    onShow();
+    render();
+    $('playSpeedLiveRow').hidden = true;
+  }
+
+  async function createOnline(color) {
+    $('btnPlayStart').disabled = true;
+    try {
+      const { id } = await createRoom(color, myName());
+      joinOnline(id);
+    } catch (err) {
+      $('playOnlineError').textContent = err.message + ' Please try again.';
+    } finally {
+      $('btnPlayStart').disabled = false;
+    }
+  }
+
+  function onNetMessage(msg) {
+    if (msg.t === 'welcome') {
+      net.you = msg.seat;
+      flip = msg.seat === 'b';
+      render();
+    } else if (msg.t === 'state') {
+      applyState(msg);
+    } else if (msg.t === 'error') {
+      if (msg.code === 'notfound') net.fatal = msg.msg;
+      else {
+        net.error = msg.msg;
+        setTimeout(() => { if (net && net.error === msg.msg) { net.error = ''; renderPanel(); } }, 4000);
+      }
+      renderPanel();
+    } else if (msg.t === 'replaced') {
+      net.fatal = 'This game is now open in another tab or device.';
+      renderPanel();
+    }
+  }
+
+  function rebuild(moves) {
+    game = new Chess();
+    for (const u of moves) {
+      try { game.move(moveOf(u)); } catch { break; }
+    }
+  }
+
+  function applyState(s) {
+    const prev = net.state;
+    const wasOver = !!over;
+    net.state = s;
+    net.you = s.you;
+    const local = game.history({ verbose: true }).map(uciOf);
+    const same = (n) => local.slice(0, n).every((u, i) => u === s.moves[i]);
+    if (!prev || prev.game !== s.game) {
+      // first state, or a rematch started: set the board up from scratch, your side at the bottom
+      rebuild(s.moves);
+      flip = s.you === 'b';
+      viewPly = null; selected = null; hint = null;
+      drawings = { arrows: [], marks: [] };
+      if (prev) playSound('move');
+    } else if (s.moves.length === local.length + 1 && same(local.length)) {
+      // your friend moved: slide it in
+      const m = game.move(moveOf(s.moves[s.moves.length - 1]));
+      if (viewPly === null) slide = { from: m.from, to: m.to };
+      selected = null;
+      playSound(s.result ? 'end' : soundForSan(m.san));
+    } else if (s.moves.length !== local.length || !same(local.length)) {
+      rebuild(s.moves);   // out of step (e.g. a move that didn't arrive): take the server's game
+      viewPly = null;
+    }
+    over = s.result ? { ...s.result } : null;
+    if (over && !wasOver && s.moves.length === local.length) playSound('end');   // resign / draw
+    if (over) net.resignArmed = false;
+    render();
+  }
+
+  function onlineStatus() {
+    const s = net.state;
+    const link = gameLink(net.room);
+    const shareBox = `<div class="share-link"><input id="onlineLink" readonly value="${escapeHtml(link)}">` +
+      '<button class="btn" id="btnCopyLink">Copy link</button>' +
+      (navigator.share ? '<button class="btn" id="btnShareLink">Share</button>' : '') + '</div>';
+    if (net.fatal) return `<strong>${escapeHtml(net.fatal)}</strong><div class="alt">Press ← Back to start a new game.</div>`;
+    if (!s || net.status !== 'connected') {
+      return `<strong>${net.status === 'reconnecting' ? 'Connection lost, reconnecting…' : 'Connecting…'}</strong><div class="alt"></div>`;
+    }
+    const other = net.you === 'w' ? 'b' : 'w';
+    const err = net.error ? `<span class="net-error">${escapeHtml(net.error)}</span>` : '';
+    if (net.you === 'spectator') {
+      return `<strong>You are watching this game</strong><div class="alt">${over ? escapeHtml(endText()) : ''}</div>`;
+    }
+    if (!s.players[other].joined) {
+      return '<strong>Waiting for your friend to join…</strong>' +
+        `<div class="alt">Send them this link. The game starts as soon as they open it.</div>${shareBox}`;
+    }
+    const friend = escapeHtml(s.players[other].name || 'Your friend');
+    const away = s.players[other].online ? '' : `<div class="alt">${friend} is offline. They can come back with the same link.</div>`;
+    if (over) {
+      const rem = s.rematch[net.you] ? 'Rematch requested, waiting for ' + friend + '…'
+        : s.rematch[other] ? friend + ' wants a rematch!' : '';
+      return `<strong>${escapeHtml(over.result)}</strong><div class="alt"><span class="end-text">${escapeHtml(endText())}</span>` +
+        `${rem ? '<br>' + rem : ''}</div>${away}`;
+    }
+    let alt = game.inCheck() ? 'Check!' : '';
+    if (s.drawOffer === other) alt = `${friend} offers a draw. Press ½ Accept draw, or just make a move to decline.`;
+    else if (s.drawOffer === net.you) alt = 'Draw offered, waiting for an answer…';
+    const head = isYourTurn() ? 'Your move' : `${friend} is thinking…`;
+    return `<strong>${head}</strong><div class="alt">${err || escapeHtml(alt)}</div>${away}`;
+  }
+
+  function wireShare() {
+    const copy = $('btnCopyLink');
+    if (copy) {
+      copy.onclick = async () => {
+        const link = $('onlineLink').value;
+        try { await navigator.clipboard.writeText(link); } catch { $('onlineLink').select(); document.execCommand('copy'); }
+        copy.textContent = 'Copied!';
+        setTimeout(() => { if ($('btnCopyLink')) $('btnCopyLink').textContent = 'Copy link'; }, 1500);
+      };
+    }
+    const share = $('btnShareLink');
+    if (share) share.onclick = () => navigator.share({ title: 'Play chess with me', url: $('onlineLink').value }).catch(() => {});
+    const input = $('onlineLink');
+    if (input) input.onclick = () => input.select();
   }
 
   // ---------------- moving pieces ----------------
@@ -565,8 +765,13 @@ export function setupPlay(api) {
     if (!game) return;
     const n = names();
     const level = settings.mode === 'computer' ? ` <span class="vs">· level ${settings.level + 1}</span>` : '';
-    $('playInfo').innerHTML = `<strong>${escapeHtml(n.w)}</strong> <span class="vs">vs</span> <strong>${escapeHtml(n.b)}</strong>${level}` +
-      '<br><span class="vs">Practice game — not rated anywhere</span>';
+    const dot = (c) => {
+      if (!online() || !net.state || !net.state.players[c].joined) return '';
+      const on = net.state.players[c].online;
+      return ` <span class="online-dot${on ? ' on' : ''}" title="${on ? 'Online' : 'Offline'}"></span>`;
+    };
+    $('playInfo').innerHTML = `<strong>${escapeHtml(n.w)}</strong>${dot('w')} <span class="vs">vs</span> <strong>${escapeHtml(n.b)}</strong>${dot('b')}${level}` +
+      `<br><span class="vs">${online() ? 'Online game with a friend — not rated anywhere' : 'Practice game — not rated anywhere'}</span>`;
 
     let status;
     if (viewPly !== null) {
@@ -575,7 +780,8 @@ export function setupPlay(api) {
         : `${Math.ceil(viewPly / 2)}${viewPly % 2 ? '.' : '...'} ${escapeHtml(hist[viewPly - 1])}`;
       status = `<strong>Looking back: ${what}</strong>` +
         '<div class="alt">Press » or End to return to the game</div>';
-    } else if (over) status = `<strong>${escapeHtml(over.result)}</strong><div class="alt"><span class="end-text">${escapeHtml(endText())}</span></div>`;
+    } else if (online()) status = onlineStatus();
+    else if (over) status = `<strong>${escapeHtml(over.result)}</strong><div class="alt"><span class="end-text">${escapeHtml(endText())}</span></div>`;
     else if (thinking) status = '<strong>Computer is thinking…</strong><div class="alt"></div>';
     else {
       const side = game.turn() === 'w' ? 'White' : 'Black';
@@ -584,6 +790,7 @@ export function setupPlay(api) {
       status = `<strong>${who}</strong><div class="alt">${hintText}</div>`;
     }
     $('playStatus').innerHTML = status;
+    if (online()) wireShare();
 
     // move list
     const hist = game.history();
@@ -602,21 +809,39 @@ export function setupPlay(api) {
     for (const id of ['btnPlayNext', 'btnPlayLast']) $(id).disabled = viewPly === null;
 
     $('btnPlayUndo').disabled = !hist.length;
-    $('btnPlayHint').disabled = !!over || thinking || !isYourTurn() || settings.mode === 'friend' || viewPly !== null;
-    $('btnPlayHint').hidden = settings.mode === 'friend';
+    $('btnPlayUndo').hidden = online();               // no take-backs against a friend online
+    $('btnPlayHint').disabled = !!over || thinking || !isYourTurn() || settings.mode !== 'computer' || viewPly !== null;
+    $('btnPlayHint').hidden = settings.mode !== 'computer';
     $('btnPlayResign').disabled = !!over;
-    $('btnPlayDraw').hidden = settings.mode !== 'friend';
+    $('btnPlayDraw').hidden = settings.mode === 'computer';
     $('btnPlayAutoFlip').hidden = settings.mode !== 'friend';
     $('btnPlayAutoFlip').classList.toggle('on', autoFlipOn());
     $('btnPlayAutoFlip').innerHTML = '&#10227; Auto-flip ' + (autoFlipOn() ? 'on' : 'off');
     $('btnPlayDraw').disabled = !!over;
     $('btnPlayAnalyse').disabled = !hist.length || thinking;
     $('btnPlayAnalyse').textContent = over ? 'Analyse this game' : 'Analyse so far';
+    $('btnPlayNew').textContent = 'New game';
+    $('btnPlayDraw').innerHTML = '&#189; Draw';
+    $('btnPlayResign').innerHTML = '&#9873; Resign';
+    if (online()) {
+      const s = net.state;
+      const playing = !!s && (net.you === 'w' || net.you === 'b') && s.players.w.joined && s.players.b.joined;
+      const other = net.you === 'w' ? 'b' : 'w';
+      const live = playing && net.status === 'connected' && !net.fatal;
+      $('btnPlayResign').disabled = !live || !!over;
+      $('btnPlayDraw').disabled = !live || !!over || (s && s.drawOffer === net.you);
+      if (s && s.drawOffer === other) $('btnPlayDraw').innerHTML = '&#189; Accept draw';
+      else if (s && s.drawOffer === net.you) $('btnPlayDraw').innerHTML = '&#189; Draw offered';
+      else $('btnPlayDraw').innerHTML = '&#189; Offer draw';
+      if (net.resignArmed) $('btnPlayResign').innerHTML = '&#9873; Click again to resign';
+      $('btnPlayNew').textContent = s && s.rematch && s.rematch[other] ? 'Accept rematch' : 'Rematch';
+      $('btnPlayNew').disabled = !live || !over || (s && s.rematch[net.you]);
+    } else $('btnPlayNew').disabled = false;
   }
 
   // ---------------- setup panel ----------------
   function readSettings() {
-    const mode = $('playMode').value;
+    const mode = $('playMode').value === 'friend' && $('playWhere').value === 'online' ? 'online' : $('playMode').value;
     let colour = $('playColour').value;
     if (colour === 'random') colour = Math.random() < 0.5 ? 'white' : 'black';
     return { mode, youWhite: colour === 'white', level: parseInt($('playLevel').value, 10) || 0,
@@ -638,11 +863,18 @@ export function setupPlay(api) {
 
   function syncModeOptions() {
     const computer = $('playMode').value === 'computer';
-    for (const id of ['playLevelRow', 'playLevel', 'playColourRow', 'playColour', 'playSpeedRow', 'playSpeed']) {
-      $(id).hidden = !computer;
-    }
+    const onlineChosen = !computer && $('playWhere').value === 'online';
+    for (const id of ['playLevelRow', 'playLevel', 'playSpeedRow', 'playSpeed']) $(id).hidden = !computer;
+    for (const id of ['playColourRow', 'playColour']) $(id).hidden = !computer && !onlineChosen;
+    for (const id of ['playWhereRow', 'playWhere']) $(id).hidden = computer;
+    for (const id of ['playNameRow', 'playName']) $(id).hidden = !onlineChosen;
+    $('btnPlayStart').textContent = onlineChosen ? 'Create game link' : 'Start game';
+    $('btnPlayResume').classList.toggle('force-hidden', onlineChosen);
+    $('playOnlineError').textContent = '';
+    store('playWhere', $('playWhere').value);
+    store('playName', $('playName').value.trim());
     store('playSpeed', $('playSpeed').value);
-    $('playAutoFlipRow').hidden = computer;
+    $('playAutoFlipRow').hidden = computer || onlineChosen;
     store('playAutoFlip', $('playAutoFlip').checked ? '1' : '0');
     store('playMode', $('playMode').value);
     store('playLevel', $('playLevel').value);
@@ -655,8 +887,10 @@ export function setupPlay(api) {
   $('playColour').value = recall('playColour') || 'white';
   $('playSpeed').value = recall('playSpeed') || 'normal';
   $('playAutoFlip').checked = recall('playAutoFlip') !== '0';
+  $('playWhere').value = recall('playWhere') || 'online';
+  $('playName').value = recall('playName') || recall('user-chesscom') || recall('user-lichess') || '';
   syncModeOptions();
-  for (const id of ['playMode', 'playLevel', 'playColour', 'playSpeed', 'playAutoFlip']) $(id).onchange = syncModeOptions;
+  for (const id of ['playMode', 'playLevel', 'playColour', 'playSpeed', 'playAutoFlip', 'playWhere', 'playName']) $(id).onchange = syncModeOptions;
   // speed can also be changed during a game
   $('playSpeedLive').onchange = () => {
     if (settings) { settings.speed = $('playSpeedLive').value; save(); }
@@ -664,7 +898,11 @@ export function setupPlay(api) {
     store('playSpeed', $('playSpeedLive').value);
   };
 
-  $('btnPlayStart').onclick = () => start(readSettings());
+  $('btnPlayStart').onclick = () => {
+    const s = readSettings();
+    if (s.mode === 'online') createOnline($('playColour').value === 'random' ? 'random' : s.youWhite ? 'w' : 'b');
+    else start(s);
+  };
   $('btnPlayResume').onclick = () => {
     const s = savedGame();
     if (s) start(s.settings, s.moves, s.over);
@@ -699,7 +937,10 @@ export function setupPlay(api) {
   $('btnPlayResign').onclick = resign;
   $('btnPlayDraw').onclick = agreeDraw;
   $('btnPlayAnalyse').onclick = analyse;
-  $('btnPlayNew').onclick = () => start(settings || readSettings());
+  $('btnPlayNew').onclick = () => {
+    if (online()) { if (over) net.conn.send({ t: 'rematch' }); return; }
+    start(settings && settings.mode !== 'online' ? settings : readSettings());
+  };
   setupPointer();
 
   return {
@@ -713,6 +954,11 @@ export function setupPlay(api) {
     },
     rerender() { if (game) render(); },
     stopThinking() { thinkToken++; thinking = false; },
+    joinOnline,
+    // leaving the Play screen: close the online connection (the link still works later)
+    leave() {
+      if (online()) { leaveOnline(); game = null; settings = null; }
+    },
     isActive: () => !!game,
   };
 }

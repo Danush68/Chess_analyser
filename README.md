@@ -14,11 +14,13 @@
   - Opening names from the Lichess opening database
   - Eval bar, best-move arrow, "Best was …" hints
 - **Try your own lines** — move pieces on the board and the engine evaluates them live
-- **Practise vs the computer** — 8 levels, hints, undo, or play a friend on the same device
+- **Practise vs the computer** — 8 levels, hints, undo
+- **Play a friend** — online by sending a link (moves appear instantly, rematch, draw offers,
+  reconnects after a refresh), or on the same device
   (games here never affect your Chess.com/Lichess rating)
 - Ratings and game counts, paged game list ("Load more"), arrows & highlights (right-click),
   board flipping, move sounds, several piece sets
-- Everything runs in the browser: no server, no sign-up, no tracking
+- Analysis runs in your browser: no sign-up, no tracking. Only online games use a small server part
 
 ## How it works
 
@@ -28,7 +30,8 @@
 | `docs/engine/` | [Stockfish.js](https://github.com/nmrugg/stockfish.js) (WebAssembly), runs in a Web Worker |
 | `docs/vendor/chess.js` | [chess.js](https://github.com/jhlywa/chess.js) for move rules and PGN parsing |
 | `docs/openings.json` | Opening positions from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) |
-| `wrangler.jsonc` | Cloudflare settings: publishes the `docs/` folder |
+| `src/index.js` | Server part for online games: one Cloudflare Durable Object per game passes the moves between the players |
+| `wrangler.jsonc` | Cloudflare settings: publishes `docs/` and the server part |
 
 Games come from the public [Chess.com Published-Data API](https://www.chess.com/news/view/published-data-api)
 and the [Lichess API](https://lichess.org/api). Chess.com publishes finished games with a delay of up to ~12 hours.
@@ -39,12 +42,13 @@ and the [Lichess API](https://lichess.org/api). Chess.com publishes finished gam
 python -m http.server --directory docs
 ```
 Then open <http://localhost:8000>. (Opening `index.html` directly from disk doesn't work —
-browsers block the engine on `file://` pages.)
+browsers block the engine on `file://` pages.) Online games need the server part too; to test those
+locally run `npx wrangler dev` in the repo folder and open <http://localhost:8787>.
 
 ### Deployment
 
-The site is hosted on Cloudflare Workers (static assets). Every push to `main` is
-published automatically, using `wrangler.jsonc`.
+The site is hosted on Cloudflare Workers (static assets plus a small Worker for online games).
+Every push to `main` is published automatically, using `wrangler.jsonc`.
 
 ## Desktop / Python version
 

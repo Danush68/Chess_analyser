@@ -1,9 +1,17 @@
-// Cloudflare settings: publish the website in the docs/ folder as a static site.
-// "name" must match the project name chosen in the Cloudflare dashboard.
+// Cloudflare settings for danushchess.de
+// - the website is the static files in docs/
+// - src/index.js handles /api/... (online games against a friend)
+// "name" must match the project name in the Cloudflare dashboard.
 {
   "name": "chessanalyser",
+  "main": "src/index.js",
   "compatibility_date": "2026-12-15",
   "assets": {
-    "directory": "./docs"
-  }
+    "directory": "./docs",
+    "binding": "ASSETS"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "GameRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GameRoom"] }]
 }
