@@ -911,8 +911,8 @@ async function startAnalysis(pgn, flip, info = null) {
 // ---------------------------------------------------------------------------
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
-const PIECE_SETS = ['maestro', 'staunty', 'cardinal', 'california', 'cburnett'];
-let pieceSet = 'maestro';
+// One piece set: the classic Lichess "cburnett" pieces (GPLv2+, free for any use)
+const pieceSet = 'cburnett';
 const LABEL_SYMBOLS = {
   Great: '!', Book: '≡', Best: '★', Excellent: '✓', Good: '✓',
   Inaccuracy: '?!', Mistake: '?', Miss: '✕', Blunder: '??',
@@ -1683,17 +1683,6 @@ $('btnFirst').onclick = navFirst;
 $('btnPrev').onclick = () => navStep(-1);
 $('btnNext').onclick = () => navStep(1);
 $('btnLast').onclick = navLast;
-$('pieceSet').onchange = () => {
-  pieceSet = $('pieceSet').value;
-  store('pieceSet', pieceSet);
-  if (DATA) update();
-  if (play) play.rerender();
-};
-{
-  const saved = recall('pieceSet');
-  if (PIECE_SETS.includes(saved)) pieceSet = saved;
-  $('pieceSet').value = pieceSet;
-}
 setupDrawing();
 setupMoving();
 

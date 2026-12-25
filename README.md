@@ -19,7 +19,7 @@
   reconnects after a refresh), or on the same device
   (games here never affect your Chess.com/Lichess rating)
 - Ratings and game counts, paged game list ("Load more"), arrows & highlights (right-click),
-  board flipping, move sounds, several piece sets
+  board flipping, move sounds
 - Analysis runs in your browser: no sign-up, no tracking. Only online games use a small server part
 
 ## How it works
@@ -76,7 +76,7 @@ You need a Stockfish binary from [stockfishchess.org](https://stockfishchess.org
 
 - **Stockfish / Stockfish.js** — GPLv3 (`docs/engine/COPYING-stockfish.txt`)
 - **chess.js** — BSD-2-Clause (`docs/vendor/LICENSE-chess.js.txt`)
-- **Piece sets** from Lichess — see `docs/pieces/LICENSES.md` (most are CC BY-NC-SA 4.0: non-commercial use)
+- **Pieces:** the classic "cburnett" set by Colin M.L. Burnett, from Lichess (GPLv2+), see `docs/pieces/LICENSES.md`
 - **Opening data** — lichess-org/chess-openings (CC0)
 - This project's own code is licensed under **GPLv3** (see `LICENSE`).
 
