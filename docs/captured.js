@@ -33,7 +33,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
  * Fill one player bar.
  * opts: { name, elo, eloDiff (rating change from this game, or null), color: 'w' | 'b', fen, pieceSet, toMove }
  */
-export function renderPlayerBar(el, { name, elo, eloDiff = null, color, fen, pieceSet, toMove = false }) {
+export function renderPlayerBar(el, { name, elo, eloDiff = null, color, fen, pieceSet, toMove = false, clock = null }) {
   const { capturedBy, diff } = materialInfo(fen);
   const opp = color === 'w' ? 'b' : 'w';
   // group identical pieces so they overlap a little, like a stack
@@ -49,5 +49,6 @@ export function renderPlayerBar(el, { name, elo, eloDiff = null, color, fen, pie
     `<span class="cap-dot ${color}"></span>` +
     `<span class="cap-name${toMove ? ' to-move' : ''}">${esc(name)}${elo ? ` <span class="cap-elo">(${esc(elo)}${diffSpan(eloDiff)})</span>` : ''}</span>` +
     `<span class="cap-pieces">${pieces}</span>` +
-    (lead > 0 ? `<span class="cap-diff">+${lead}</span>` : '');
+    (lead > 0 ? `<span class="cap-diff">+${lead}</span>` : '') +
+    (clock ? `<span class="cap-clock${clock.active ? ' on' : ''}${clock.low ? ' low' : ''}">${esc(clock.text)}</span>` : '');
 }

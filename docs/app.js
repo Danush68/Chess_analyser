@@ -483,7 +483,7 @@ async function lichessPager(username) {
 
   async function page(n) {
     let resp;
-    const url = `https://lichess.org/api/games/user/${u}?max=${n}&pgnInJson=true&clocks=false&evals=false` +
+    const url = `https://lichess.org/api/games/user/${u}?max=${n}&pgnInJson=true&clocks=true&evals=false` +
       (until ? `&until=${until}` : '');
     try {
       resp = await fetch(url, { headers: { Accept: 'application/x-ndjson' } });
@@ -642,6 +642,61 @@ function showRatings(username, stats) {
 }
 
 let search = null;   // { pager, shown, loading } for the current username search
+
+// Clock times: Chess.com and Lichess PGNs carry {[%clk 0:09:58.1]} after each move
+function parseClocks(pgn) {
+  const times = [...String(pgn).matchAll(/\[%clk\s+(\d+):(\d+):(\d+(?:\.\d+)?)\]/g)]
+    .map((m) => Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]));
+  if (!times.length) return null;
+  const tc = (/\[TimeControl\s+"(\d+)(?:\+(\d+(?:\.\d+)?))?"\]/.exec(pgn) || []);
+  return { times, base: tc[1] ? Number(tc[1]) : null, inc: tc[2] ? Number(tc[2]) : 0 };
+}
+
+function fmtClock(sec) {
+  if (sec == null || isNaN(sec)) return '';
+  sec = Math.max(0, sec);
+  if (sec < 20) return (Math.floor(sec * 10) / 10).toFixed(1);   // 0:07.4 style close to zero
+  const t = Math.floor(sec), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, x = String(t % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
+}
+function fmtSpent(sec) {
+  if (sec == null || isNaN(sec)) return '';
+  sec = Math.max(0, sec);
+  return sec < 60 ? (sec < 10 ? sec.toFixed(1) : Math.round(sec)) + 's' : fmtClock(sec);
+}
+
+// Clock of one side after `ply` half-moves of the main line (null if the PGN has no clocks)
+function clockAt(color, ply) {
+  const c = DATA.siteInfo?.clocks;
+  if (!c || c.times.length < positions.length - 1) return null;
+  const C = color === 'w' ? 'White' : 'Black';
+  for (let j = ply; j >= 1; j--) if (positions[j].color === C) return c.times[j - 1];
+  return c.base;
+}
+// Time a move took: the mover's clock before it, plus the increment, minus the clock after it
+function timeSpent(i) {
+  const c = DATA.siteInfo?.clocks;
+  if (!c || c.times.length < positions.length - 1) return null;
+  const C = positions[i].color;
+  let before = c.base;
+  for (let j = i - 1; j >= 1; j--) if (positions[j].color === C) { before = c.times[j - 1]; break; }
+  return before == null ? null : before + (c.inc || 0) - c.times[i - 1];
+}
+
+// A pasted Chess.com PGN has each player's rating after the game but not the change:
+// look both up in their archives (the Link header has the game id). Also brings the clocks.
+function chessComPgnLookups(pgn) {
+  const h = (k) => (new RegExp('\\[' + k + '\\s+"([^"]*)"\\]').exec(pgn) || [])[1] || '';
+  if (!/chess\.com/i.test(h('Site'))) return null;
+  const id = (h('Link').match(/(\d{6,})/) || [])[1];
+  const date = (h('EndDate') || h('UTCDate') || h('Date')).replace(/\./g, '-');
+  if (!id || !/^\d{4}-\d\d-\d\d$/.test(date)) return null;
+  const endTime = Date.parse(date + 'T' + (h('EndTime') || '12:00:00') + 'Z') / 1000;
+  const one = (C) => h(C) && /^\d+$/.test(h(C + 'Elo'))
+    ? { opponent: h(C), url: h('Link'), id, endTime, timeClass: null, color: C, rating: Number(h(C + 'Elo')) }
+    : null;
+  return { white: one('White'), black: one('Black') };
+}
 
 // Lichess PGNs carry the change in headers (and then WhiteElo is the rating BEFORE the game)
 function pgnRatingDiffs(pgn) {
@@ -813,51 +868,73 @@ function cachePut(key, data) {
 const oppDiffCache = new Map();   // game url + player -> change
 async function fillOpponentDiff(data) {
   // the opponent's change, and yours if it wasn't known from the game list
-  for (const L of [data.siteInfo?.oppLookup, data.siteInfo?.myLookup]) {
+  for (const L of [data.siteInfo?.oppLookup, data.siteInfo?.myLookup, ...(data.siteInfo?.pgnLookups || [])]) {
     if (L && L.opponent) await fillOneDiff(data, L);
   }
 }
 
+const gameId = (url) => (String(url || '').match(/(\d{6,})/) || [])[1] || '';
+
 async function fillOneDiff(data, L) {
-  if (data.siteInfo.ratingDiff?.[L.color] != null) return;
-  const key = L.url + '|' + L.opponent.toLowerCase();
+  const needClocks = () => !data.siteInfo.clocks;
+  if (data.siteInfo.ratingDiff?.[L.color] != null && !needClocks()) return;
+  const id = L.id || gameId(L.url);
+  const key = id + '|' + L.opponent.toLowerCase();
   let diff = oppDiffCache.get(key);
-  if (diff == null) {
+  if (diff == null || needClocks()) {
     try {
       const u = encodeURIComponent(L.opponent.toLowerCase());
       const ofPlayer = (g) => [g.white, g.black].find((p) => (p?.username || '').toLowerCase() === L.opponent.toLowerCase());
-      const sameKind = (g) => (g.rules || 'chess') === 'chess' && g.time_class === L.timeClass && g.rated !== false;
-      const newestFirst = (games) => games.filter(sameKind).sort((x, y) => (y.end_time || 0) - (x.end_time || 0));
       const d = new Date(L.endTime * 1000);
       const month = `https://api.chess.com/pub/player/${u}/games/${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-      const games = newestFirst((await getJson(month)).games || []);
-      const at = games.findIndex((g) => g.url === L.url);
-      if (at < 0) { console.info(`Rating change (${L.opponent}): game not in the archive yet`); return; }
-      let prev = games[at + 1];
-      if (!prev) {
-        // the previous game of this kind is in an earlier month: look back up to 12 months
-        const { archives = [] } = await getJson(`https://api.chess.com/pub/player/${u}/games/archives`);
-        const earlier = archives.filter((x) => x < month).slice(-12).reverse();
-        for (const m of earlier) {
-          prev = newestFirst((await getJson(m)).games || [])[0];
-          if (prev) break;
-        }
+      const all = (await getJson(month)).games || [];
+      const game = all.find((g) => gameId(g.url) === id);
+      if (!game) { console.info(`Rating change (${L.opponent}): game not in the archive yet`); return; }
+      // a pasted PGN without clock times: take them from the archive's copy of the same game
+      if (needClocks()) {
+        const c = parseClocks(game.pgn);
+        if (c) { data.siteInfo.clocks = c; refreshReview(data, true); }
       }
-      const before = prev && ofPlayer(prev)?.rating;
-      if (!before) { console.info(`Rating change (${L.opponent}): no earlier rated game found`); return; }
-      diff = Number(L.rating) - before;
-      oppDiffCache.set(key, diff);
+      if (data.siteInfo.ratingDiff?.[L.color] != null) return;
+      if (diff == null) {
+        if (game.rated === false) return;
+        const timeClass = L.timeClass || game.time_class;
+        const rating = L.rating || ofPlayer(game)?.rating;   // the rating shown in the review
+        const sameKind = (g) => (g.rules || 'chess') === 'chess' && g.time_class === timeClass && g.rated !== false;
+        const newestFirst = (games) => games.filter(sameKind).sort((x, y) => (y.end_time || 0) - (x.end_time || 0));
+        const games = newestFirst(all);
+        const at = games.findIndex((g) => gameId(g.url) === id);
+        let prev = games[at + 1];
+        if (!prev) {
+          // the previous game of this kind is in an earlier month: look back up to 12 months
+          const { archives = [] } = await getJson(`https://api.chess.com/pub/player/${u}/games/archives`);
+          const earlier = archives.filter((x) => x < month).slice(-12).reverse();
+          for (const m of earlier) {
+            prev = newestFirst((await getJson(m)).games || [])[0];
+            if (prev) break;
+          }
+        }
+        const before = prev && ofPlayer(prev)?.rating;
+        if (!before) { console.info(`Rating change (${L.opponent}): no earlier rated game found`); return; }
+        diff = Number(rating) - before;
+        oppDiffCache.set(key, diff);
+      }
     } catch (err) {                             // a bonus: never break the review over it
       console.info(`Rating change lookup (${L.opponent}) failed:`, err.message);
       return;
     }
   }
   data.siteInfo.ratingDiff = { ...(data.siteInfo.ratingDiff || {}), [L.color]: diff };
-  if (DATA === data) {
-    store('lastReview', JSON.stringify(data));
-    buildHeader();
-    renderPlayerBars(current());   // only the bars: don't disturb the board
-  }
+  refreshReview(data, false);
+}
+
+// Something arrived in the background (rating change, clocks): save it and redraw what shows it
+function refreshReview(data, moveList) {
+  if (DATA !== data) return;
+  store('lastReview', JSON.stringify(data));
+  buildHeader();
+  if (moveList) { buildMoveList(); highlightMove(); }
+  renderPlayerBars(current());   // only the bars: don't disturb the board
 }
 
 async function startAnalysis(pgn, flip, info = null) {
@@ -871,7 +948,16 @@ async function startAnalysis(pgn, flip, info = null) {
     eloBefore: !!fromPgn,   // Lichess style: Elo headers are before the game
     oppLookup: fromPgn ? null : info?.oppLookup || null,
     myLookup: fromPgn ? null : info?.myLookup || null,
+    clocks: parseClocks(pgn),
   };
+  // a pasted Chess.com PGN: look up both players' rating changes (and the clocks if missing)
+  if (!fromPgn && !info) {
+    const L = chessComPgnLookups(pgn);
+    if (L) {
+      siteInfo.site = 'Chess.com';
+      siteInfo.pgnLookups = [L.white, L.black].filter(Boolean);
+    }
+  }
   const key = cacheKey(pgn, $('depth').value);
   const cached = cacheGet(key);
   if (cached && Array.isArray(cached.positions)) {
@@ -1331,12 +1417,16 @@ function renderPlayerBars(pos) {
   const bottom = FLIP ? 'b' : 'w';
   const toMove = pos.fen.split(' ')[1];
   const atEnd = pos === DATA.positions[DATA.positions.length - 1];   // final position of the game itself
+  // clocks: in a try-a-move line they stay as they were where it left the game
+  const ply = positions[variation ? variation.base : idx]?.ply || 0;
   for (const [id, color] of [['barBottom', bottom], ['barTop', bottom === 'w' ? 'b' : 'w']]) {
+    const t = clockAt(color, ply);
     renderPlayerBar($(id), {
       name: color === 'w' ? DATA.white : DATA.black,
       elo: ratingOf(color, atEnd).elo,
       eloDiff: ratingOf(color, atEnd).diff,
       color, fen: pos.fen, pieceSet, toMove: toMove === color,
+      clock: t == null ? null : { text: fmtClock(t), active: toMove === color && !atEnd && !variation, low: t < 30 },
     });
   }
 }
@@ -1628,7 +1718,19 @@ function buildMoveList() {
     if (p.label && p.label !== 'Best') span.style.color = CLASS_COLORS[p.label];
     span.title = p.label || '';
     span.onclick = () => goTo(i);
-    row.appendChild(span);
+    // each move in its own cell, with the time it took next to it (when the PGN has clocks)
+    const cell = document.createElement('span');
+    cell.className = 'mcell';
+    cell.appendChild(span);
+    const spent = timeSpent(i);
+    if (spent != null) {
+      const t = document.createElement('span');
+      t.className = 'mtime';
+      t.textContent = fmtSpent(spent);
+      t.title = 'Time spent on ' + p.san;
+      cell.appendChild(t);
+    }
+    row.appendChild(cell);
   }
 }
 
@@ -1678,6 +1780,53 @@ for (const t of document.querySelectorAll('.tab')) {
 }
 $('userForm').onsubmit = loadGames;
 $('btnPgn').onclick = analysePastedPgn;
+
+// Upload or drop a .pgn file: its text goes into the paste box. A file with several games
+// (e.g. a Chess.com or Lichess download) gets a list to pick the game from.
+function splitPgnGames(text) {
+  return text.replace(/\r\n?/g, '\n').split(/\n(?=[ \t]*\[Event\s)/).map((g) => g.trim()).filter((g) => /\d\./.test(g));
+}
+function pgnLabel(g, i) {
+  const h = (k) => (new RegExp('\\[' + k + '\\s+"([^"]*)"\\]').exec(g) || [])[1] || '?';
+  return `${i + 1}. ${h('White')} vs ${h('Black')} · ${h('Result')} · ${h('Date')}`;
+}
+function loadPgnText(text, fileName) {
+  const games = splitPgnGames(text);
+  const pick = $('pgnPick');
+  $('pgnFileName').textContent = fileName || '';
+  if (!games.length) { setStatus('No game found in that file.', true); return; }
+  setStatus('');
+  $('pgnText').value = games[0];
+  pick.hidden = games.length < 2;
+  if (games.length > 1) {
+    pick.innerHTML = games.map((g, i) => `<option value="${i}">${escapeHtml(pgnLabel(g, i))}</option>`).join('');
+    pick.onchange = () => { $('pgnText').value = games[Number(pick.value)]; };
+  }
+}
+function readPgnFile(file) {
+  if (!file) return;
+  if (file.size > 20 * 1024 * 1024) { setStatus('That file is too big for a PGN.', true); return; }
+  const r = new FileReader();
+  r.onload = () => loadPgnText(String(r.result || ''), file.name);
+  r.onerror = () => setStatus('Could not read that file.', true);
+  r.readAsText(file);
+}
+$('pgnFile').onchange = (e) => { readPgnFile(e.target.files[0]); e.target.value = ''; };
+{
+  const drop = $('pgnDrop');
+  const on = (e) => { e.preventDefault(); drop.classList.add('over'); };
+  const off = () => drop.classList.remove('over');
+  drop.addEventListener('dragenter', on);
+  drop.addEventListener('dragover', on);
+  drop.addEventListener('dragleave', (e) => { if (!drop.contains(e.relatedTarget)) off(); });
+  drop.addEventListener('drop', (e) => {
+    off();
+    const file = e.dataTransfer?.files?.[0];
+    if (file) { e.preventDefault(); readPgnFile(file); }   // dropped text is pasted as usual
+  });
+}
+// typing or pasting by hand: the file name and game list no longer apply
+$('pgnText').addEventListener('input', () => { $('pgnFileName').textContent = ''; $('pgnPick').hidden = true; });
 $('btnNew').onclick = backToSetup;
 $('btnFirst').onclick = navFirst;
 $('btnPrev').onclick = () => navStep(-1);

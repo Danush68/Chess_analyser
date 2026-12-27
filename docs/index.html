@@ -81,6 +81,13 @@
   .cap-piece:not(.stacked) + .cap-piece:not(.stacked),
   .cap-piece.stacked + .cap-piece:not(.stacked) { margin-left: 3px; }
   .cap-diff { color: var(--muted); font-weight: 700; font-size: 13px; flex: none; }
+  /* clock, Chess.com style: the side to move is lit */
+  .cap-clock {
+    margin-left: auto; flex: none; min-width: 64px; text-align: right; padding: 2px 8px; border-radius: 4px;
+    background: #2b2a27; color: #8b8987; font-weight: 700; font-variant-numeric: tabular-nums; font-size: 15px;
+  }
+  .cap-clock.on { background: #e8e6e1; color: #1a1a1a; }
+  .cap-clock.low.on { background: #e05a4f; color: #fff; }
   .eval-bar {
     width: 22px;
     height: calc(var(--sq) * 8 + 20px);
@@ -153,8 +160,10 @@
   .summary-table tbody tr:last-child td { padding-bottom: 12px; }
   .opening { font-size: 13px; }
   .play-intro { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
-  .play-options { display: grid; grid-template-columns: auto 1fr; gap: 10px 14px; align-items: center; max-width: 440px; }
+  .play-options { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 14px; align-items: center; max-width: 440px; }
   .play-options input[type=text] { min-width: 0; width: 100%; box-sizing: border-box; }
+  .play-options select { min-width: 0; max-width: 100%; }
+  .play-options .seg { max-width: 100%; }
   .play-options label.small:not(#playAutoFlipRow) { white-space: nowrap; }
   /* "Online" / "Same device" cards */
   .choice-cards { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 4px; }
@@ -182,6 +191,14 @@
   }
   .seg button:hover:not(.on) { color: var(--text); }
   .seg button.on { background: var(--panel-light); color: var(--text); font-weight: 600; }
+  @media (max-width: 420px) {
+    .seg button { padding: 7px 8px; gap: 5px; font-size: 13px; }
+  }
+  @media (max-width: 380px) {
+    /* small phones: each setting's label above its control */
+    .play-options { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+    .play-options > label.small { margin-top: 6px; }
+  }
   .seg .pc { width: 13px; height: 13px; border-radius: 3px; border: 1px solid #000; }
   .seg .pc.w { background: #f0f0f0; }
   .seg .pc.b { background: #1a1a1a; border-color: #777; }
@@ -454,7 +471,11 @@
     border-radius: 4px;
     font-size: 14px;
   }
+  .movesan { min-width: 62px; }
   .movesan:hover { background: var(--panel-light); }
+  /* time spent on each move (when the PGN has clocks) */
+  .mcell { display: flex; align-items: baseline; gap: 2px; width: 118px; flex: none; }
+  .mtime { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .movesan.active { background: var(--accent); color: #111; font-weight: 700; }
   .summary {
     display: flex;
@@ -501,6 +522,16 @@
     border-radius: 6px; padding: 9px 10px; font-size: 14px; font-family: inherit;
   }
   input[type=text] { flex: 1; min-width: 160px; }
+  .pgn-drop { position: relative; }
+  .pgn-drop-hint {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    border: 2px dashed var(--accent); border-radius: 6px; background: rgba(38,36,33,.92);
+    color: var(--accent); font-weight: 700; pointer-events: none;
+  }
+  .pgn-drop.over .pgn-drop-hint { display: flex; }
+  .pgn-file-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+  .pgn-file-row label.btn { cursor: pointer; }
+  .pgn-file-row select { max-width: 100%; }
   textarea { width: 100%; min-height: 140px; resize: vertical; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
   label.small { color: var(--muted); font-size: 13px; }
   .games { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; max-height: 360px; overflow-y: auto; }
@@ -594,7 +625,16 @@
     </div>
 
     <div id="srcPgn" class="mode">
-      <textarea id="pgnText" placeholder="Paste a PGN here…"></textarea>
+      <div class="pgn-drop" id="pgnDrop">
+        <textarea id="pgnText" placeholder="Paste a PGN here, or drop a .pgn file…"></textarea>
+        <div class="pgn-drop-hint">Drop the .pgn file here</div>
+      </div>
+      <div class="pgn-file-row">
+        <label class="btn" for="pgnFile">&#128194; Upload .pgn file</label>
+        <input type="file" id="pgnFile" accept=".pgn,.txt,application/x-chess-pgn,text/plain" hidden>
+        <span class="muted" id="pgnFileName"></span>
+        <select id="pgnPick" hidden></select>
+      </div>
       <div class="row" style="margin-top:8px">
         <input type="text" id="pgnName" placeholder="Your name in this game (optional, puts your side at the bottom)" spellcheck="false">
         <button class="btn primary" id="btnPgn">Analyse</button>
