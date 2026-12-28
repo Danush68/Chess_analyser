@@ -13,6 +13,9 @@
     Inaccuracy, Mistake, Miss, Blunder
   - Opening names from the Lichess opening database
   - Eval bar, best-move arrow, "Best was …" hints
+- **Stats page** — your whole history split by Bullet / Blitz / Rapid / Daily: rating chart, results as White and
+  Black, how games end, openings, and whether long sessions or losing streaks hurt your results
+- **Clocks** on the board and the time spent on every move (Chess.com and Lichess games)
 - **Try your own lines** — move pieces on the board and the engine evaluates them live
 - **Practise vs the computer** — 8 levels, hints, undo
 - **Play a friend** — online by sending a link (moves appear instantly, rematch, draw offers,

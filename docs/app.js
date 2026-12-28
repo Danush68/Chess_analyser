@@ -7,6 +7,7 @@ import { setupPlay } from './play.js';
 import { playSound, soundForSan, soundsOn, setSoundsOn } from './sounds.js';
 import { renderPlayerBar } from './captured.js';
 import { hasSeat } from './online.js';
+import { openingOf, reasonName, loadHistory, renderStats } from './stats.js';
 
 const ENGINE_PATH = 'engine/stockfish-19-lite-single.js';
 const GAME_LIST_LIMIT = 20;   // games fetched per page ("Load more" gets the next page)
@@ -409,6 +410,9 @@ function chessComGame(g, username) {
     oppRating: opp?.rating || '',
     // Chess.com's own accuracy, only present if the game was reviewed there
     siteAccuracy: g.accuracies ? { White: g.accuracies.white, Black: g.accuracies.black } : null,
+    opening: openingOf(g.pgn || ''),
+    // how it ended: a loss or draw says it on your side, a win on your opponent's
+    endReason: reasonName(me?.result === 'win' ? opp?.result : me?.result),
   };
 }
 
@@ -516,6 +520,10 @@ async function lichessPager(username) {
           oppRating: after(isWhite ? g.players.black : g.players.white),
           myDiff: (isWhite ? g.players.white : g.players.black).ratingDiff ?? null,
           siteAccuracy: null,
+          rated: g.rated !== false,
+          endTime: Math.round((g.lastMoveAt || g.createdAt) / 1000),
+          opening: g.opening?.name ? openingOf(`[Opening "${g.opening.name}"]`) : openingOf(g.pgn),
+          endReason: reasonName(g.status),
         };
       });
   }
@@ -723,6 +731,8 @@ function ratingOf(color, atEnd) {
 function gameRow(g, site) {
   const btn = document.createElement('button');
   btn.className = 'game-row';
+  btn.dataset.tc = (g.timeClass || '').toLowerCase();
+  if (search?.tc && search.tc !== 'all' && btn.dataset.tc !== search.tc) btn.hidden = true;
   const opp = escapeHtml(g.opponent) + (g.oppRating ? ` <span class="muted">(${escapeHtml(g.oppRating)})</span>` : '');
   btn.innerHTML =
     `<span class="muted">${escapeHtml(g.date)}</span>` +
@@ -759,6 +769,7 @@ function renderMoreButton() {
     more.innerHTML = `<button class="btn" id="btnLoadMore">${search.loading ? 'Loading…' : 'Load more games'}</button>` +
       `<span class="muted">Showing ${fmt(search.shown)}</span>`;
     list.appendChild(more);
+    updateShownCount();
     $('btnLoadMore').disabled = search.loading;
     $('btnLoadMore').onclick = loadMoreGames;
     moreObserver.disconnect();
@@ -786,12 +797,94 @@ async function loadMoreGames() {
     if (current !== search) return;   // a new search started meanwhile
     for (const g of games) $('loadMore').before(gameRow(g, current.pager.site));
     current.shown += games.length;
+    for (const g of games) current.tcSeen.add((g.timeClass || '').toLowerCase());
   } catch (err) {
     if (current === search) setStatus(err.message, true);
   } finally {
-    if (current === search) { current.loading = false; renderMoreButton(); }
+    if (current === search) { current.loading = false; renderMoreButton(); renderTcTabs(); fillFilteredList(); }
   }
 }
+
+// --- Time control tabs over the game list (All / Rapid / Blitz / ...) ---------------
+const TC_LABEL = { bullet: 'Bullet', blitz: 'Blitz', rapid: 'Rapid', classical: 'Classical', daily: 'Daily', correspondence: 'Correspondence' };
+const TC_SORT = ['rapid', 'blitz', 'bullet', 'classical', 'daily', 'correspondence'];
+function renderTcTabs() {
+  if (!search) return;
+  const el = $('tcTabs');
+  // the site's own per-time-control counts when we have them, else what has loaded so far
+  const known = new Map((search.statsList || []).map((r) => [r.name.toLowerCase(), r.games]));
+  for (const tc of search.tcSeen) if (tc && !known.has(tc)) known.set(tc, null);
+  const tcs = [...known.keys()].sort((a, b) => ((TC_SORT.indexOf(a) + 99) % 99) - ((TC_SORT.indexOf(b) + 99) % 99));
+  el.innerHTML = [['all', 'All', search.statsTotal || null], ...tcs.map((tc) => [tc, TC_LABEL[tc] || tc, known.get(tc)])]
+    .map(([tc, label, n]) => `<button type="button" data-tc="${escapeHtml(tc)}" class="${search.tc === tc ? 'on' : ''}">${escapeHtml(label)}` +
+      (n ? ` <span>${fmt(n)}</span>` : '') + '</button>').join('');
+  for (const b of el.querySelectorAll('button')) b.onclick = () => setTcFilter(b.dataset.tc);
+  $('listBar').hidden = false;
+}
+function setTcFilter(tc) {
+  if (!search) return;
+  search.tc = tc;
+  for (const row of $('games').querySelectorAll('.game-row')) row.hidden = tc !== 'all' && row.dataset.tc !== tc;
+  renderTcTabs();
+  $('games').scrollTop = 0;
+  fillFilteredList();
+}
+// a filtered list with only a few rows loads more pages by itself (up to 10 at a time)
+async function fillFilteredList(pages = 10) {
+  const current = search;
+  if (!current || current.tc === 'all' || current.filling) return;
+  current.filling = true;
+  try {
+    while (pages-- > 0 && current === search && current.pager.hasMore() &&
+           $('games').querySelectorAll('.game-row:not([hidden])').length < 20) {
+      await loadMoreGames();
+      while (current.loading) await new Promise((r) => setTimeout(r, 50));
+    }
+  } finally { current.filling = false; }
+  updateShownCount();
+}
+function updateShownCount() {
+  const span = $('loadMore')?.querySelector('.muted');
+  if (!span || !search || search.tc === 'all' || !search.pager.hasMore()) return;
+  const n = $('games').querySelectorAll('.game-row:not([hidden])').length;
+  span.textContent = `Showing ${fmt(n)} ${TC_LABEL[search.tc] || search.tc} games`;
+}
+
+// --- Stats page ---------------------------------------------------------------------
+let statsRun = 0;
+async function openStats() {
+  if (!search) return;
+  const username = $('username').value.trim();
+  const src = source;
+  const run = ++statsRun;
+  $('setup').hidden = true;
+  $('hero').hidden = true;
+  $('statsView').hidden = false;
+  $('btnNew').hidden = false;
+  $('btnNew').innerHTML = '&#8592; Back to games';
+  const root = $('statsView');
+  root.querySelector('.st-head').innerHTML = `<h2>${escapeHtml(username)}</h2>`;
+  root.querySelector('.st-body').innerHTML = '<p class="muted st-loading">Loading your games…</p>';
+  window.scrollTo({ top: 0 });
+  try {
+    const hist = await loadHistory(
+      () => (src === 'chesscom' ? chessComPager(username) : lichessPager(username)),
+      (n) => { if (run === statsRun) root.querySelector('.st-loading') && (root.querySelector('.st-loading').textContent = `Loading your games… ${fmt(n)}`); },
+    );
+    if (run !== statsRun || $('statsView').hidden) return;
+    renderStats(root, { username, ...hist });
+  } catch (err) {
+    if (run === statsRun) root.querySelector('.st-body').innerHTML = `<p class="net-error">${escapeHtml(err.message)}</p>`;
+  }
+}
+function closeStats() {
+  statsRun++;
+  $('statsView').hidden = true;
+  $('setup').hidden = false;
+  $('hero').hidden = false;
+  $('btnNew').hidden = true;
+}
+$('btnStats').onclick = openStats;
 
 // Load the next page by itself when "Load more" scrolls into view inside the list
 const moreObserver = new IntersectionObserver((entries) => {
@@ -808,6 +901,7 @@ async function loadGames(e) {
   search = null;
   $('games').innerHTML = '';
   $('ratings').hidden = true;
+  $('listBar').hidden = true;
   setStatus('Fetching recent games…');
   setBusy(true);
   try {
@@ -817,7 +911,9 @@ async function loadGames(e) {
     showRatings(username, stats);
     if (!games.length) { setStatus('No games found for that user.', true); return; }
     setStatus('Pick a game to analyse:');
-    search = { pager, shown: games.length, loading: false, statsTotal: stats.total || 0 };
+    search = { pager, shown: games.length, loading: false, statsTotal: stats.total || 0,
+               statsList: stats.list || [], tc: 'all', tcSeen: new Set(games.map((g) => (g.timeClass || '').toLowerCase())) };
+    renderTcTabs();
     smoothChange($('setup'), () => {
       for (const g of games) $('games').appendChild(gameRow(g, pager.site));
       $('games').scrollTop = 0;   // a new list starts at the top (don't auto-load page 2)
@@ -1827,7 +1923,7 @@ $('pgnFile').onchange = (e) => { readPgnFile(e.target.files[0]); e.target.value 
 }
 // typing or pasting by hand: the file name and game list no longer apply
 $('pgnText').addEventListener('input', () => { $('pgnFileName').textContent = ''; $('pgnPick').hidden = true; });
-$('btnNew').onclick = backToSetup;
+$('btnNew').onclick = () => ($('statsView').hidden ? backToSetup() : closeStats());
 $('btnFirst').onclick = navFirst;
 $('btnPrev').onclick = () => navStep(-1);
 $('btnNext').onclick = () => navStep(1);

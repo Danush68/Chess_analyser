@@ -551,6 +551,81 @@
     padding: 10px 12px; background: var(--bg); border-radius: 6px; font-size: 14px; }
   .ratings .who { font-weight: 700; margin-right: 4px; }
   .ratings .muted { color: var(--muted); font-size: 13px; }
+
+  /* time control tabs (game list and stats page) */
+  .list-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+  .list-bar[hidden] { display: none; }
+  .tc-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+  .tc-tabs button {
+    background: var(--bg); border: 1px solid var(--panel-light); color: var(--muted); border-radius: 999px;
+    padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; transition: background .15s, color .15s, border-color .15s;
+  }
+  .tc-tabs button span { opacity: .7; font-size: 12px; }
+  .tc-tabs button:hover { color: var(--text); }
+  .tc-tabs button.on { background: var(--panel-light); color: var(--text); border-color: #55524d; font-weight: 600; }
+  .tc-tabs.small button { padding: 3px 10px; font-size: 12px; }
+  .game-row[hidden] { display: none; }
+
+  /* stats page */
+  .stats h2 { margin: 0 0 2px; font-size: 22px; }
+  .stats h2 .muted { font-weight: 400; font-size: 16px; }
+  .stats h3 { margin: 26px 0 10px; font-size: 16px; }
+  .stats .muted { color: var(--muted); }
+  .st-head p { margin: 0 0 12px; font-size: 13px; }
+  .st-filters { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: center; }
+  .st-loading, .st-empty { padding: 30px 0; text-align: center; }
+  .st-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 8px; margin-top: 16px; }
+  .st-tile { background: var(--bg); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+  .st-tile .muted { font-size: 12px; }
+  .st-tile strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+  .st-tile .sub { font-size: 12px; }
+  .st-tile .up { color: var(--accent); font-weight: 700; }
+  .st-tile .down { color: #e05a4f; font-weight: 700; }
+  .st-chart { position: relative; background: var(--bg); border-radius: 8px; padding: 8px 6px 0; }
+  .st-chart svg { width: 100%; display: block; touch-action: pan-y; }
+  .st-chart .grid { stroke: #3a3835; stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .st-chart path { vector-effect: non-scaling-stroke; }
+  .st-chart .ylab, .st-chart .xlab { fill: var(--muted); font-size: 11px; }
+  .st-chart .ylab { text-anchor: end; }
+  .st-chart .hover-line { stroke: #77736d; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+  .st-tip {
+    position: absolute; top: 6px; transform: translateX(-50%); background: #1b1a18; border: 1px solid var(--panel-light);
+    border-radius: 6px; padding: 6px 9px; font-size: 12px; pointer-events: none; white-space: nowrap;
+  }
+  .st-tip i, .st-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .st-legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .st-legend i.w { background: var(--accent); } .st-legend i.d { background: #8a8781; } .st-legend i.l { background: #e05a4f; }
+  .st-legend.wdl-key { margin-top: 8px; }
+  .st-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; }
+  .st-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; font-size: 13px; }
+  .st-color { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 14px; }
+  .wdl { display: flex; height: 22px; border-radius: 5px; overflow: hidden; font-size: 11px; font-weight: 700; }
+  .wdl span { display: flex; align-items: center; justify-content: center; min-width: 2px; color: #1a1a1a; }
+  .wdl .w { background: var(--accent); } .wdl .d { background: #8a8781; } .wdl .l { background: #e05a4f; color: #fff; }
+  .st-bars { display: flex; flex-direction: column; gap: 6px; }
+  .st-bar-row { display: grid; grid-template-columns: 170px 1fr 44px 80px; align-items: center; gap: 10px; font-size: 14px; }
+  .st-bar-row.few { opacity: .5; }
+  .st-bar-row .track, .st-reasons .track { height: 14px; background: var(--bg); border-radius: 4px; overflow: hidden; }
+  .st-bar-row .fill, .st-reasons .fill { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+  .st-bar-row .val { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+  .st-bar-row .cnt { font-size: 12px; }
+  .st-reasons { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
+  .st-reasons > div { display: grid; grid-template-columns: 86px 1fr 38px; align-items: center; gap: 8px; }
+  .st-reasons b { text-align: right; }
+  .st-two > div:last-child .fill { background: #e05a4f; }
+  .st-insight { background: rgba(129,182,76,.12); border-left: 3px solid var(--accent); padding: 8px 12px; border-radius: 4px; margin: 0 0 10px; font-size: 14px; }
+  .st-note { font-size: 12px; margin: -4px 0 10px; }
+  .st-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .st-table th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12px; padding: 4px 8px; border-bottom: 1px solid var(--panel-light); }
+  .st-table td { padding: 6px 8px; border-bottom: 1px solid #34322f; }
+  .st-table .wdl-col { width: 34%; }
+  @media (max-width: 640px) {
+    .st-grid, .st-two { grid-template-columns: 1fr; }
+    .st-bar-row { grid-template-columns: 1fr 44px; }
+    .st-bar-row .track { grid-column: 1 / -1; grid-row: 2; }
+    .st-bar-row .cnt { display: none; }
+    .st-table .wdl-col { display: none; }
+  }
   .ratings .rating.total { border-left: 1px solid var(--panel-light); padding-left: 14px; }
   .load-more { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 8px 0 4px; font-size: 13px; }
   .load-more .muted { color: var(--muted); }
@@ -621,6 +696,10 @@
         <button class="btn primary" type="submit" id="btnLoad">Load games</button>
       </form>
       <div class="ratings" id="ratings" hidden></div>
+      <div class="list-bar" id="listBar" hidden>
+        <div class="tc-tabs" id="tcTabs" role="group" aria-label="Time control"></div>
+        <button type="button" class="btn" id="btnStats">&#128202; Stats</button>
+      </div>
       <div class="games" id="games"></div>
     </div>
 
@@ -716,6 +795,12 @@
     </div>
     <div class="status" id="status"></div>
     <div class="progress" id="progress" hidden><div id="progressBar"></div></div>
+  </section>
+
+  <!-- Stats for the loaded username -->
+  <section class="panel stats" id="statsView" hidden>
+    <div class="st-head"></div>
+    <div class="st-body"></div>
   </section>
 
   <!-- Step 2: the review -->
