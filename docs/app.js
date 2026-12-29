@@ -1164,6 +1164,7 @@ function showReview(data, flip, view = null) {
   $('btnNew').hidden = false;
   // a reviewed game goes back to pick another; the demo board isn't a game, so it's just Home
   $('btnNew').innerHTML = DATA.demo ? '&#8592; Home' : '&#8592; Analyse another game';
+  $('btnBestArrow').hidden = !!DATA.demo;
   store('activeView', 'review');
   if (recall('videoMode') === '1') setVideoMode(true);   // stays on while you record game after game
   buildHeader();
@@ -1457,13 +1458,7 @@ function renderDrawings() {
   const pos = current();
   let svg = '';
   if (DATA?.demo) {
-    // demo board: Stockfish's top moves from here (best one strong, the others faint)
-    if (showBestArrow && pos?.lines) {
-      pos.lines.slice(0, 3).reverse().forEach((l, i, arr) => {
-        const best = i === arr.length - 1;
-        svg += arrowSvg(l.uci.slice(0, 2), l.uci.slice(2, 4), DRAW_COLORS.best, best ? 0.8 : 0.32);
-      });
-    }
+    // demo board: no engine arrows, each move gets a label instead (Best, Mistake, Blunder…)
   } else if (showBestArrow && pos && pos.best_uci && pos.label !== 'Book') {
     svg += arrowSvg(pos.best_uci.slice(0, 2), pos.best_uci.slice(2, 4), DRAW_COLORS.best, 0.75);
   }
@@ -1906,7 +1901,7 @@ function buildSummary() {
 
 function buildHeader() {
   if (DATA.demo) {
-    $('headerInfo').innerHTML = '<strong>Demo board</strong> <span class="vs">· move both sides, Stockfish shows the best moves</span>' +
+    $('headerInfo').innerHTML = '<strong>Demo board</strong> <span class="vs">· move both sides, Stockfish labels every move</span>' +
       '<div class="demo-tools"><button class="btn small" id="btnDemoSetup">&#9998; Set up position</button>' +
       '<button class="btn small" id="btnDemoReset">Start position</button>' +
       '<button class="btn small" id="btnDemoFen" title="Copy the position as FEN">Copy FEN</button>' +
@@ -2083,11 +2078,32 @@ async function analyseDemoPos(pos) {
   if (lines.length) { pos.lines = lines; pos.cp = lines[0].cp; pos.display = lines[0].display; pos.bm = lines[0].uci; }
   const book = await loadOpenings();
   const n = bookLookup(book, pos.fen);
+  const parent = positions[positions.indexOf(pos) - 1];
+  if (!parent) pos.in_book = pos.fen === START_FEN || n !== undefined;   // a game review starts in book too
+  else {
+    // the same labels as in a game review, measured against the position before the move
+    pos.in_book = !!parent.in_book && n !== undefined;
+    const notTop = !!parent.bm && parent.bm !== pos.uci;
+    if (!pos.in_book && !notTop && parent.bm && parent.second === undefined) {
+      try { parent.second = await secondBestEval(parent.fen, parent.bm, Math.min(18, parseInt($('depth').value, 10) || 16)); } catch {}
+    }
+    const before = clampCp(parent.cp), after = clampCp(pos.cp);
+    pos.cp_loss = Math.max(0, pos.color === 'White' ? before - after : after - before);
+    const { label, loss } = labelMove(parent, pos, {
+      moverWhite: pos.color === 'White', uci: pos.uci, prevLoss: parent.ep_loss || 0,
+      inBook: pos.in_book, recapture: !!(pos.captured && parent.captured && parent.to_sq === pos.to_sq),
+    });
+    pos.label = label;
+    pos.ep_loss = loss;
+    pos.best_uci = notTop ? parent.bm : null;
+    pos.best_alt = notTop ? uciToSan(parent.fen, parent.bm) : null;
+  }
   if (n !== undefined && n >= 0) pos.opening = book.names[n].replace(/^[A-E]\d\d /, '');
   else if (pos.ply > 0) pos.opening = positions[positions.indexOf(pos) - 1]?.opening || '';
   pos.pending = false;
   if (!DATA?.demo || !positions.includes(pos)) return;
   saveDemo();
+  buildMoveList(); highlightMove();          // the move list shows the label colours
   if (current() === pos) update();
 }
 
@@ -2098,18 +2114,21 @@ function renderDemoCaption(cap, pos) {
   const head = pos.ply === 0 ? (pos.fen === START_FEN ? 'Starting position' : 'Your position')
     : (pos.color === 'White' ? pos.move_number + '.' : pos.move_number + '...') + ' ' + pos.san;
   let html = '<strong>' + escapeHtml(head) + '</strong>';
+  if (pos.label) html += '<span class="badge" style="background:' + (CLASS_COLORS[pos.label] || '#888') + '">' + pos.label + '</span>';
   if (pos.opening) html += ' <span class="demo-opening">' + escapeHtml(pos.opening) + '</span>';
   let line;
   if (b.isCheckmate()) line = 'Checkmate';
   else if (b.isGameOver()) line = 'Draw';
-  else if (pos.pending || !pos.lines) line = 'Stockfish is thinking…';
-  else {
-    line = 'Stockfish: ' + pos.lines.map((l, i) => {
-      const san = uciToSan(pos.fen, l.uci) || l.uci;
-      return `<span class="demo-line${i === 0 ? ' best' : ''}">${escapeHtml(san)} <span class="ev">${escapeHtml(l.display)}</span></span>`;
-    }).join(' ');
-  }
-  html += '<div class="alt">' + line + '</div><div class="vm-eval">' + (b.turn() === 'w' ? 'White' : 'Black') + ' to move</div>';
+  else if (pos.pending) line = 'Analysing…';
+  else if (pos.best_alt && pos.label !== 'Book' && pos.label !== 'Best') line = 'Best was ' + escapeHtml(pos.best_alt) + ' · Eval ' + escapeHtml(pos.display);
+  else line = 'Eval ' + escapeHtml(pos.display || '');
+  // video mode: how the eval moved on a marked move
+  const i = positions.indexOf(pos);
+  const before = i > 0 ? positions[i - 1].display : null;
+  const marked = ['Mistake', 'Blunder', 'Miss', 'Inaccuracy', 'Great'].includes(pos.label);
+  const third = !pos.pending && marked && before ? 'Eval ' + escapeHtml(before) + ' &rarr; ' + escapeHtml(pos.display)
+    : (b.turn() === 'w' ? 'White' : 'Black') + ' to move';
+  html += '<div class="alt">' + line + '</div><div class="vm-eval">' + third + '</div>';
   cap.innerHTML = html;
 }
 
