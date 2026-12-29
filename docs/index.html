@@ -688,6 +688,31 @@
   }
   .vm-tip.fade { opacity: 0; }
   #btnVideo.on { background: var(--accent); color: #fff; }
+
+  /* demo board */
+  .demo-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .demo-opening { color: var(--muted); font-weight: 400; font-size: .85em; margin-left: 6px; }
+  .demo-line { margin-right: 10px; white-space: nowrap; color: var(--muted); }
+  .demo-line.best { color: var(--accent); font-weight: 700; }
+  .demo-line .ev { font-weight: 400; opacity: .8; font-size: .9em; }
+  #playWhereChoice { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  @media (max-width: 520px) { #playWhereChoice { grid-template-columns: 1fr; } }
+  .setup-dialog { background: var(--panel); color: var(--text); border: 1px solid var(--panel-light); border-radius: 10px; padding: 18px; max-width: 760px; width: calc(100vw - 32px); }
+  .setup-dialog::backdrop { background: rgba(0,0,0,.6); }
+  .setup-dialog h3 { margin: 0 0 12px; }
+  .setup-wrap { display: flex; gap: 18px; flex-wrap: wrap; }
+  .setup-board { display: grid; grid-template-columns: repeat(8, min(44px, calc((100vw - 70px) / 8))); grid-auto-rows: min(44px, calc((100vw - 70px) / 8)); border-radius: 4px; overflow: hidden; user-select: none; }
+  .setup-board .sq { display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .setup-board .sq.light { background: #eeeed2; } .setup-board .sq.dark { background: #769656; }
+  .setup-board img { width: 100%; height: 100%; pointer-events: none; }
+  .setup-side { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 10px; }
+  .setup-palette { display: grid; grid-template-columns: repeat(6, 38px); gap: 4px; }
+  .setup-palette button { width: 38px; height: 38px; padding: 2px; background: var(--bg); border: 1px solid var(--panel-light); border-radius: 6px; cursor: pointer; color: var(--text); }
+  .setup-palette button img { width: 100%; height: 100%; }
+  .setup-palette button.on { border-color: var(--accent); background: rgba(129,182,76,.18); }
+  .setup-palette .eraser { font-size: 16px; }
+  .setup-side input[type=text] { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 12px; }
+  .small-note { font-size: 12px; margin: 0; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -776,6 +801,7 @@
         <select id="playWhere" hidden>
           <option value="online">Online</option>
           <option value="local">Same device</option>
+          <option value="demo">Demo board</option>
         </select>
         <div class="choice-cards" id="playWhereChoice" role="radiogroup" aria-label="Where is your friend?">
           <button type="button" class="choice" data-where="online" role="radio">
@@ -785,6 +811,10 @@
           <button type="button" class="choice" data-where="local" role="radio">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
             <span class="t">Same device</span><span class="s">Take turns on this screen</span>
+          </button>
+          <button type="button" class="choice" data-where="demo" role="radio">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 12h16M12 4v16"/><path d="M15 9l3-3M18 6h-3M18 6v3"/></svg>
+            <span class="t">Demo board</span><span class="s">Show openings, Stockfish helps</span>
           </button>
         </div>
         <label class="small" for="playName" id="playNameRow">Your name</label>
@@ -889,6 +919,33 @@
     <div class="vm-mark" aria-hidden="true">danushchess.de</div>
     <div class="vm-tip" id="vmTip" hidden>Video mode · <b>F11</b> full screen · <b>&larr; &rarr;</b> moves · <b>Esc</b> or <b>V</b> to exit</div>
   </section>
+
+  <!-- Position editor for the demo board -->
+  <dialog class="setup-dialog" id="setupDialog">
+    <h3>Set up a position</h3>
+    <div class="setup-wrap">
+      <div class="setup-board" id="setupBoardEl"></div>
+      <div class="setup-side">
+        <div class="setup-palette" id="setupPalette"></div>
+        <p class="muted small-note">Pick a piece, then click squares. Click again or right-click to remove.</p>
+        <div class="seg" id="setupTurn" role="group" aria-label="To move">
+          <button type="button" data-turn="w"><span class="pc w"></span>White to move</button>
+          <button type="button" data-turn="b"><span class="pc b"></span>Black to move</button>
+        </div>
+        <div class="row">
+          <button type="button" class="btn small" id="btnSetupStart">Start position</button>
+          <button type="button" class="btn small" id="btnSetupClear">Clear board</button>
+        </div>
+        <label class="small" for="setupFenInput">FEN</label>
+        <input type="text" id="setupFenInput" spellcheck="false">
+        <div class="net-error" id="setupError"></div>
+        <div class="row">
+          <button type="button" class="btn" id="btnSetupCancel">Cancel</button>
+          <button type="button" class="btn primary" id="btnSetupUse">Use this position</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
 
   <!-- Play: practice games -->
   <section id="play" hidden>

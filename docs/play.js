@@ -32,7 +32,7 @@ const AUTO_FLIP_DELAY = 600;   // friend games: pause after a move before turnin
 const DRAW_COLORS = { default: '#f0a030', shift: '#3d8fd6', ctrl: '#e04848' };
 
 export function setupPlay(api) {
-  const { Chess, $, store, recall, escapeHtml, createEngine, pieceSet, onAnalyse, onShow, playSound, soundForSan } = api;
+  const { Chess, $, store, recall, escapeHtml, createEngine, pieceSet, onAnalyse, onShow, playSound, soundForSan, openDemo } = api;
 
   let game = null;          // chess.js game being played
   let settings = null;      // { mode: 'computer' | 'friend', youWhite, level }
@@ -864,6 +864,7 @@ export function setupPlay(api) {
   function syncModeOptions() {
     const computer = $('playMode').value === 'computer';
     const onlineChosen = !computer && $('playWhere').value === 'online';
+    const demoChosen = !computer && $('playWhere').value === 'demo';
     for (const id of ['playLevelRow', 'playLevel', 'playSpeedRow', 'playSpeed']) $(id).hidden = !computer;
     for (const id of ['playColourRow', 'playColourSeg']) $(id).hidden = !computer && !onlineChosen;
     $('playWhereChoice').hidden = computer;
@@ -879,13 +880,13 @@ export function setupPlay(api) {
       b.setAttribute('aria-checked', on);
     }
     for (const id of ['playNameRow', 'playName']) $(id).hidden = !onlineChosen;
-    $('btnPlayStart').textContent = onlineChosen ? 'Create game link' : 'Start game';
-    $('btnPlayResume').classList.toggle('force-hidden', onlineChosen);
+    $('btnPlayStart').textContent = onlineChosen ? 'Create game link' : demoChosen ? 'Open demo board' : 'Start game';
+    $('btnPlayResume').classList.toggle('force-hidden', onlineChosen || demoChosen);
     $('playOnlineError').textContent = '';
     store('playWhere', $('playWhere').value);
     store('playName', $('playName').value.trim());
     store('playSpeed', $('playSpeed').value);
-    $('playAutoFlipRow').hidden = computer || onlineChosen;
+    $('playAutoFlipRow').hidden = computer || onlineChosen || demoChosen;
     store('playAutoFlip', $('playAutoFlip').checked ? '1' : '0');
     store('playMode', $('playMode').value);
     store('playLevel', $('playLevel').value);
@@ -917,6 +918,7 @@ export function setupPlay(api) {
   };
 
   $('btnPlayStart').onclick = () => {
+    if ($('playMode').value === 'friend' && $('playWhere').value === 'demo') { openDemo?.(); return; }
     const s = readSettings();
     if (s.mode === 'online') createOnline($('playColour').value === 'random' ? 'random' : s.youWhite ? 'w' : 'b');
     else start(s);

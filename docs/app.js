@@ -200,6 +200,30 @@ class Engine {
     return { bestMove, cp: main.cp, display: main.display };
   }
 
+  // The engine's top `n` moves: [{ uci, cp, display }] best first (evals from White's view)
+  async analyseLines(fen, depth, n) {
+    const lastByLine = {};
+    const onInfo = (line) => {
+      if (!line.startsWith('info') || !/ score /.test(line) || !/ pv /.test(line) || / (upper|lower)bound/.test(line)) return;
+      const m = / multipv (\d+)/.exec(line);
+      lastByLine[m ? m[1] : '1'] = line;
+    };
+    this.listeners.push(onInfo);
+    await this.waitFor((l) => l.startsWith('bestmove'),
+      ['setoption name MultiPV value ' + n, 'position fen ' + fen, 'go depth ' + depth]);
+    this.listeners = this.listeners.filter((x) => x !== onInfo);
+    this.worker.postMessage('setoption name MultiPV value 1');
+    const sign = fen.split(' ')[1] === 'w' ? 1 : -1;
+    const lines = [];
+    for (let i = 1; i <= n; i++) {
+      const l = lastByLine[String(i)];
+      const sc = parseScore(l, sign);
+      const pv = l && / pv (\S+)/.exec(l);
+      if (sc && pv) lines.push({ uci: pv[1], cp: sc.cp, display: sc.display });
+    }
+    return lines;
+  }
+
   stop() { this.worker.terminate(); }
 }
 
@@ -209,6 +233,12 @@ let engineChain = Promise.resolve();
 // Runs engine jobs one at a time (game analysis, then any moves you try)
 function queueEval(fen, depth, onlyMoves = null) {
   const job = engineChain.then(async () => (await getEngine()).analyse(fen, depth, onlyMoves));
+  engineChain = job.catch(() => {});
+  return job;
+}
+
+function queueLines(fen, depth, n) {
+  const job = engineChain.then(async () => (await getEngine()).analyseLines(fen, depth, n));
   engineChain = job.catch(() => {});
   return job;
 }
@@ -1170,7 +1200,8 @@ function restoreLastReview() {
     if (!data || !Array.isArray(data.positions) || !data.positions.length) return;
     const view = JSON.parse(recall('lastReviewView') || '{}');
     showReview(data, !!view.flip, view);
-    fillOpponentDiff(data);   // in case it wasn't found before the page was closed
+    if (data.demo) data.positions.forEach((p) => p.pending && analyseDemoPos(p));
+    else fillOpponentDiff(data);   // in case it wasn't found before the page was closed
   } catch { /* saved data unreadable: just show the start page */ }
 }
 
@@ -1323,6 +1354,7 @@ function renderEval(pos) {
 
 function renderCaption(pos) {
   const cap = $('caption');
+  if (DATA.demo) return renderDemoCaption(cap, pos);
   if (pos.ply === 0) {
     cap.innerHTML = '<strong>Starting position</strong><div class="alt"></div>';
     return;
@@ -1423,7 +1455,15 @@ function markSvg(sq, color) {
 function renderDrawings() {
   const pos = current();
   let svg = '';
-  if (showBestArrow && pos && pos.best_uci && pos.label !== 'Book') {
+  if (DATA?.demo) {
+    // demo board: Stockfish's top moves from here (best one strong, the others faint)
+    if (showBestArrow && pos?.lines) {
+      pos.lines.slice(0, 3).reverse().forEach((l, i, arr) => {
+        const best = i === arr.length - 1;
+        svg += arrowSvg(l.uci.slice(0, 2), l.uci.slice(2, 4), DRAW_COLORS.best, best ? 0.8 : 0.32);
+      });
+    }
+  } else if (showBestArrow && pos && pos.best_uci && pos.label !== 'Book') {
     svg += arrowSvg(pos.best_uci.slice(0, 2), pos.best_uci.slice(2, 4), DRAW_COLORS.best, 0.75);
   }
   for (const m of drawings.marks) svg += markSvg(m.sq, m.color);
@@ -1622,6 +1662,7 @@ function playMove(from, to, promotion) {
   let m;
   try { m = new Chess(parent.fen).move({ from, to, promotion }); } catch { return; }
   resetBoardExtras();
+  if (DATA.demo) return demoMove(parent, m);
 
   // Same move as your line, or as the game? Then just step forward.
   if (variation && variation.moves[variation.at] && variation.moves[variation.at].san === m.san) {
@@ -1839,6 +1880,7 @@ function buildMoveList() {
 
 function buildSummary() {
   const el = $('summary');
+  if (DATA.demo) { el.innerHTML = ''; return; }
   const site = DATA.siteInfo;
   const sides = ['White', 'Black'].filter((c) => DATA.summary[c]);
   let html = '<table class="summary-table"><thead><tr><th></th>' +
@@ -1862,6 +1904,18 @@ function buildSummary() {
 }
 
 function buildHeader() {
+  if (DATA.demo) {
+    $('headerInfo').innerHTML = '<strong>Demo board</strong> <span class="vs">· move both sides, Stockfish shows the best moves</span>' +
+      '<div class="demo-tools"><button class="btn small" id="btnDemoSetup">&#9998; Set up position</button>' +
+      '<button class="btn small" id="btnDemoReset">Start position</button>' +
+      '<button class="btn small" id="btnDemoFen" title="Copy the position as FEN">Copy FEN</button>' +
+      '<button class="btn small" id="btnDemoPgn" title="Copy the moves as PGN">Copy PGN</button></div>';
+    $('btnDemoSetup').onclick = () => openSetupDialog(current().fen);
+    $('btnDemoReset').onclick = () => openDemo();
+    $('btnDemoFen').onclick = (e) => copyText(current().fen, e.currentTarget);
+    $('btnDemoPgn').onclick = (e) => copyText(demoPgn(), e.currentTarget);
+    return;
+  }
   // PGNs without these headers use '?', '????.??.??' and '*' as placeholders: hide them
   const meta = [DATA.event, DATA.date, DATA.result]
     .filter((x) => x && !/^[?.*]+$/.test(x)).map(escapeHtml).join(' &middot; ');
@@ -1970,6 +2024,190 @@ $('btnBestArrow').onclick = () => setBestArrow(!showBestArrow);
 setBestArrow(recall('bestArrow') !== '0');
 $('btnFlip').onclick = () => { FLIP = !FLIP; update(); };
 
+// --- Demo board: move both sides freely, Stockfish shows its top moves ------------
+const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const DEMO_LINES = 3;
+
+function demoRoot(fen) {
+  const b = new Chess(fen);
+  const parts = fen.split(' ');
+  return {
+    ply: 0, move_number: parseInt(parts[5], 10) || 1, color: parts[1] === 'w' ? 'Black' : 'White',
+    san: '', fen: b.fen(), cp: 0, display: '…', label: null, pending: true, lines: null,
+  };
+}
+
+function openDemo(fen = START_FEN) {
+  const root = demoRoot(fen);
+  const data = {
+    demo: true, white: 'White', black: 'Black', result: '*', event: '', date: '', termination: '',
+    positions: [root], summary: {}, siteInfo: {}, startFen: root.fen,
+  };
+  store('lastReview', JSON.stringify(data));
+  showReview(data, false);
+  analyseDemoPos(root);
+}
+
+function demoMove(parent, m) {
+  // a new move from an earlier position replaces what came after it
+  positions.splice(idx + 1);
+  const pos = {
+    ply: parent.ply + 1,
+    move_number: parseInt(m.before.split(' ')[5], 10),
+    color: m.color === 'w' ? 'White' : 'Black',
+    san: m.san, fen: m.after, from_sq: m.from, to_sq: m.to,
+    uci: m.from + m.to + (m.promotion || ''), captured: !!m.captured,
+    cp: parent.cp, display: '…', label: null, pending: true, lines: null,
+  };
+  positions.push(pos);
+  idx = positions.length - 1;
+  announce(pos);
+  buildMoveList();
+  update();
+  saveDemo();
+  analyseDemoPos(pos);
+}
+
+async function analyseDemoPos(pos) {
+  const depth = Math.min(18, parseInt($('depth').value, 10) || 16);
+  let lines = [];
+  try {
+    const b = new Chess(pos.fen);
+    if (!b.isGameOver()) lines = await queueLines(pos.fen, depth, DEMO_LINES);
+    else {
+      pos.display = b.isCheckmate() ? 'Checkmate' : 'Draw';
+      pos.cp = b.isCheckmate() ? (b.turn() === 'w' ? -MATE_SCORE : MATE_SCORE) : 0;
+    }
+  } catch { /* engine stopped: leave it */ }
+  if (lines.length) { pos.lines = lines; pos.cp = lines[0].cp; pos.display = lines[0].display; pos.bm = lines[0].uci; }
+  const book = await loadOpenings();
+  const n = bookLookup(book, pos.fen);
+  if (n !== undefined && n >= 0) pos.opening = book.names[n].replace(/^[A-E]\d\d /, '');
+  else if (pos.ply > 0) pos.opening = positions[positions.indexOf(pos) - 1]?.opening || '';
+  pos.pending = false;
+  if (!DATA?.demo || !positions.includes(pos)) return;
+  saveDemo();
+  if (current() === pos) update();
+}
+
+function saveDemo() { if (DATA?.demo) store('lastReview', JSON.stringify(DATA)); }
+
+function renderDemoCaption(cap, pos) {
+  const b = new Chess(pos.fen);
+  const head = pos.ply === 0 ? (pos.fen === START_FEN ? 'Starting position' : 'Your position')
+    : (pos.color === 'White' ? pos.move_number + '.' : pos.move_number + '...') + ' ' + pos.san;
+  let html = '<strong>' + escapeHtml(head) + '</strong>';
+  if (pos.opening) html += ' <span class="demo-opening">' + escapeHtml(pos.opening) + '</span>';
+  let line;
+  if (b.isCheckmate()) line = 'Checkmate';
+  else if (b.isGameOver()) line = 'Draw';
+  else if (pos.pending || !pos.lines) line = 'Stockfish is thinking…';
+  else {
+    line = 'Stockfish: ' + pos.lines.map((l, i) => {
+      const san = uciToSan(pos.fen, l.uci) || l.uci;
+      return `<span class="demo-line${i === 0 ? ' best' : ''}">${escapeHtml(san)} <span class="ev">${escapeHtml(l.display)}</span></span>`;
+    }).join(' ');
+  }
+  html += '<div class="alt">' + line + '</div><div class="vm-eval">' + (b.turn() === 'w' ? 'White' : 'Black') + ' to move</div>';
+  cap.innerHTML = html;
+}
+
+function demoPgn() {
+  const start = positions[0].fen;
+  const head = start === START_FEN ? '' : `[SetUp "1"]\n[FEN "${start}"]\n\n`;
+  let out = '';
+  positions.slice(1).forEach((p, i) => {
+    if (p.color === 'White') out += p.move_number + '. ';
+    else if (i === 0) out += p.move_number + '... ';
+    out += p.san + ' ';
+  });
+  return head + out.trim();
+}
+
+async function copyText(text, btn) {
+  try { await navigator.clipboard.writeText(text); } catch {
+    const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select();
+    try { document.execCommand('copy'); } catch {} t.remove();
+  }
+  const old = btn.textContent; btn.textContent = 'Copied ✓'; setTimeout(() => { btn.textContent = old; }, 1200);
+}
+
+// --- Position editor -------------------------------------------------------------
+let setupBoard = null, setupPiece = 'wP', setupTurn = 'w';
+function openSetupDialog(fen) {
+  setupBoard = fenToBoard(fen);
+  setupTurn = fen.split(' ')[1] || 'w';
+  $('setupError').textContent = '';
+  renderSetup();
+  $('setupDialog').showModal();
+}
+function setupFen() {
+  const rows = setupBoard.map((row) => {
+    let out = '', empty = 0;
+    for (const c of row) { if (!c) empty++; else { if (empty) out += empty; empty = 0; out += c; } }
+    return out + (empty || '');
+  }).join('/');
+  // castling only where king and rook still stand on their home squares
+  const at = (sq) => setupBoard[8 - Number(sq[1])][FILES.indexOf(sq[0])];
+  let castle = '';
+  if (at('e1') === 'K') { if (at('h1') === 'R') castle += 'K'; if (at('a1') === 'R') castle += 'Q'; }
+  if (at('e8') === 'k') { if (at('h8') === 'r') castle += 'k'; if (at('a8') === 'r') castle += 'q'; }
+  return `${rows} ${setupTurn} ${castle || '-'} - 0 1`;
+}
+function renderSetup() {
+  const boardEl = $('setupBoardEl');
+  let html = '';
+  for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) {
+    const c = setupBoard[r][f];
+    const img = c ? `<img src="pieces/${pieceSet}/${c === c.toUpperCase() ? 'w' : 'b'}${c.toUpperCase()}.svg" alt="">` : '';
+    html += `<div class="sq ${(r + f) % 2 ? 'dark' : 'light'}" data-r="${r}" data-f="${f}">${img}</div>`;
+  }
+  boardEl.innerHTML = html;
+  for (const b of document.querySelectorAll('#setupPalette button')) b.classList.toggle('on', b.dataset.p === setupPiece);
+  for (const b of document.querySelectorAll('#setupTurn button')) b.classList.toggle('on', b.dataset.turn === setupTurn);
+  $('setupFenInput').value = setupFen();
+}
+{
+  const pal = $('setupPalette');
+  pal.innerHTML = ['w', 'b'].map((c) => ['K', 'Q', 'R', 'B', 'N', 'P'].map((p) =>
+    `<button type="button" data-p="${c}${p}" title="${c === 'w' ? 'White' : 'Black'} ${{ K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight', P: 'pawn' }[p]}">` +
+    `<img src="pieces/${pieceSet}/${c}${p}.svg" alt=""></button>`).join('')).join('') +
+    '<button type="button" data-p="x" title="Eraser" class="eraser">&#10005;</button>';
+  pal.onclick = (e) => { const b = e.target.closest('button'); if (b) { setupPiece = b.dataset.p; renderSetup(); } };
+  const place = (e, erase) => {
+    const sq = e.target.closest('.sq'); if (!sq) return;
+    const r = +sq.dataset.r, f = +sq.dataset.f;
+    const ch = setupPiece === 'x' ? null : (setupPiece[0] === 'w' ? setupPiece[1] : setupPiece[1].toLowerCase());
+    // clicking the same piece again removes it; right-click always removes
+    setupBoard[r][f] = erase || setupBoard[r][f] === ch ? null : ch;
+    $('setupError').textContent = '';
+    renderSetup();
+  };
+  $('setupBoardEl').onclick = (e) => place(e, false);
+  $('setupBoardEl').oncontextmenu = (e) => { e.preventDefault(); place(e, true); };
+  $('setupTurn').onclick = (e) => { const b = e.target.closest('button'); if (b) { setupTurn = b.dataset.turn; renderSetup(); } };
+  $('btnSetupStart').onclick = () => { setupBoard = fenToBoard(START_FEN); setupTurn = 'w'; renderSetup(); };
+  $('btnSetupClear').onclick = () => { setupBoard = fenToBoard('8/8/8/8/8/8/8/8 w - - 0 1'); renderSetup(); };
+  $('setupFenInput').onchange = () => {
+    const fen = $('setupFenInput').value.trim();
+    try { new Chess(fen); setupBoard = fenToBoard(fen); setupTurn = fen.split(' ')[1] || 'w'; $('setupError').textContent = ''; renderSetup(); }
+    catch (err) { $('setupError').textContent = 'That FEN is not valid: ' + err.message; }
+  };
+  $('btnSetupCancel').onclick = () => $('setupDialog').close();
+  $('btnSetupUse').onclick = () => {
+    const fen = setupFen();
+    const kings = (fen.match(/K/g) || []).length === 1 && (fen.match(/k/g) || []).length === 1;
+    if (!kings) { $('setupError').textContent = 'Each side needs exactly one king.'; return; }
+    if (/^[^/]*[Pp]|[Pp][^/]*$/.test(fen.split(' ')[0])) { $('setupError').textContent = 'Pawns can\'t stand on the first or last row.'; return; }
+    let b;
+    try { b = new Chess(fen); } catch (err) { $('setupError').textContent = 'Not a legal position: ' + err.message; return; }
+    const other = new Chess(fen.replace(/ [wb] /, setupTurn === 'w' ? ' b ' : ' w '));
+    if (other.inCheck()) { $('setupError').textContent = `The side not to move is in check: switch whose turn it is.`; return; }
+    $('setupDialog').close();
+    openDemo(b.fen());
+  };
+}
+
 // --- Video mode: a clean 16:9 frame for recording ---------------------------------
 var vmTipTimer = null;   // var: the review can open (on refresh) before this line runs
 function setVideoMode(on) {
@@ -2011,6 +2249,7 @@ const play = setupPlay({
   Chess, $, store, recall, escapeHtml,
   createEngine: () => new Engine(ENGINE_PATH),
   playSound, soundForSan,
+  openDemo: () => openDemo(),
   pieceSet: () => pieceSet,
   onShow() {
     $('setup').hidden = true;
