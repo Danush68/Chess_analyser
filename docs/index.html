@@ -644,6 +644,50 @@
     .game-row { grid-template-columns: 74px 1fr 64px 40px; font-size: 12px; }
     .game-row .tc { display: none; }
   }
+
+  /* ---- Video mode: a fixed 16:9 frame for recording (OBS + YouTube) ---- */
+  .vm-cam, .vm-mark { display: none; }
+  body.video-mode { background: #121110; overflow: hidden; }
+  body.video-mode .topbar, body.video-mode #hero, body.video-mode #setup, body.video-mode .support,
+  body.video-mode footer, body.video-mode #viewer .controls, body.video-mode #viewer .draw-hint,
+  body.video-mode #headerInfo, body.video-mode #summary { display: none !important; }
+  body.video-mode #viewer {
+    --vh: min(100vh, 56.25vw);
+    --sq: calc((var(--vh) * 0.94 - 92px) / 8);
+    position: fixed; inset: 0; margin: auto; z-index: 50; animation: none;
+    width: calc(var(--vh) * 16 / 9); height: var(--vh); box-sizing: border-box;
+    padding: calc(var(--vh) * 0.03) calc(var(--vh) * 0.04); background: var(--bg); overflow: hidden;
+  }
+  body.video-mode #viewer .app { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: calc(var(--vh) * 0.035); height: 100%; flex-wrap: nowrap; }
+  body.video-mode #viewer .board-col { justify-content: center; }
+  body.video-mode #viewer .player-bar { max-width: none; font-size: calc(var(--vh) * 0.019); }
+  body.video-mode #viewer .side-panel { width: auto; height: 100%; min-height: 0; gap: calc(var(--vh) * 0.02); }
+  body.video-mode #caption { height: auto; max-height: none; flex: none; overflow: visible; font-size: calc(var(--vh) * 0.028); padding: calc(var(--vh) * 0.02) calc(var(--vh) * 0.024); min-height: 0; }
+  body.video-mode #caption .badge { font-size: calc(var(--vh) * 0.017); padding: 3px 10px; vertical-align: 2px; }
+  body.video-mode #caption .alt, body.video-mode #caption .vm-eval { font-size: calc(var(--vh) * 0.021); margin-top: 4px; }
+  body.video-mode #moveList { flex: 1 1 auto; height: auto; min-height: 0; font-size: calc(var(--vh) * 0.02); }
+  body.video-mode #moveList .movepair, body.video-mode #moveList .movesan, body.video-mode #moveList .movenum { font-size: calc(var(--vh) * 0.022); }
+  body.video-mode #moveList .mcell { width: calc(var(--vh) * 0.15); }
+  body.video-mode #moveList .movenum { width: calc(var(--vh) * 0.04); }
+  body.video-mode #moveList .mtime { font-size: calc(var(--vh) * 0.014); }
+  body.video-mode .vm-cam {
+    display: block; flex: none; width: 100%; aspect-ratio: 16 / 9; max-height: 42%;
+    background: #1d1c1a; border-radius: 10px;
+  }
+  body.video-mode .vm-mark {
+    display: block; position: absolute; left: calc(var(--vh) * 0.04); bottom: calc(var(--vh) * 0.006);
+    font-size: calc(var(--vh) * 0.016); color: #6f6c67; font-weight: 600; letter-spacing: .3px;
+  }
+  .vm-eval { display: none; color: var(--muted); }
+  body.video-mode .vm-eval { display: block; }
+  body.video-mode #caption .alt, body.video-mode #caption .vm-eval { min-height: 1.4em; }
+  .vm-tip {
+    position: fixed; left: 50%; top: 16px; transform: translateX(-50%); z-index: 60;
+    background: rgba(20,19,17,.92); border: 1px solid var(--panel-light); border-radius: 8px;
+    padding: 8px 14px; font-size: 14px; color: var(--text); transition: opacity .4s;
+  }
+  .vm-tip.fade { opacity: 0; }
+  #btnVideo.on { background: var(--accent); color: #fff; }
 </style>
 </head>
 <body>
@@ -832,13 +876,18 @@
           <button id="btnLast" title="Last (End)">&#187;</button>
           <button id="btnFlip" title="Flip board (F)">&#8645;</button>
           <button id="btnBestArrow" class="on" title="Show the engine's best move as an arrow (B)">&#10140;</button>
+          <button id="btnVideo" title="Video mode: a clean 16:9 layout for recording (V)">&#127909;</button>
         </div>
         <div class="draw-hint">Move pieces to try your own line. Right-click + drag to draw arrows, right-click a square to mark it (Shift = blue, Ctrl = red). The green arrow is the engine's best move. Left-click clears drawings.</div>
         <div class="var-box" id="varBox" hidden></div>
         <div class="movelist" id="moveList"></div>
         <div class="summary" id="summary"></div>
+        <!-- video mode only: an empty box for the face cam in OBS -->
+        <div class="vm-cam" aria-hidden="true"></div>
       </div>
     </div>
+    <div class="vm-mark" aria-hidden="true">danushchess.de</div>
+    <div class="vm-tip" id="vmTip" hidden>Video mode · <b>F11</b> full screen · <b>&larr; &rarr;</b> moves · <b>Esc</b> or <b>V</b> to exit</div>
   </section>
 
   <!-- Play: practice games -->

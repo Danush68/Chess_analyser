@@ -1134,6 +1134,7 @@ function showReview(data, flip, view = null) {
   $('btnNew').hidden = false;
   $('btnNew').innerHTML = '&#8592; Analyse another game';
   store('activeView', 'review');
+  if (recall('videoMode') === '1') setVideoMode(true);   // stays on while you record game after game
   buildHeader();
   buildMoveList();
   buildSummary();
@@ -1143,6 +1144,7 @@ function showReview(data, flip, view = null) {
 }
 
 function backToSetup() {
+  if (document.body.classList.contains('video-mode')) setVideoMode(false);
   $('viewer').hidden = true;
   $('play').hidden = true;
   if (play) { play.stopThinking(); play.leave(); }
@@ -1336,6 +1338,11 @@ function renderCaption(pos) {
     : end ? `<span class="end-text ${end.winner ? 'decisive' : ''}">${escapeHtml(DATA.result)} · ${escapeHtml(end.text)}</span>`
     : pos.best_alt && pos.label !== 'Book' ? 'Best was ' + escapeHtml(pos.best_alt) : '';
   html += '<div class="alt">' + alt + '</div>';
+  // video mode shows how the eval moved on a marked move
+  const i = DATA.positions.indexOf(pos);
+  const before = i > 0 ? DATA.positions[i - 1].display : null;
+  const showEval = before && pos.display && !pos.pending && ['Mistake', 'Blunder', 'Miss', 'Inaccuracy', 'Brilliant', 'Great'].includes(pos.label);
+  html += '<div class="vm-eval">' + (showEval ? 'Eval ' + escapeHtml(before) + ' &rarr; ' + escapeHtml(pos.display) : '') + '</div>';
   cap.innerHTML = html;
 }
 
@@ -1963,8 +1970,28 @@ $('btnBestArrow').onclick = () => setBestArrow(!showBestArrow);
 setBestArrow(recall('bestArrow') !== '0');
 $('btnFlip').onclick = () => { FLIP = !FLIP; update(); };
 
+// --- Video mode: a clean 16:9 frame for recording ---------------------------------
+var vmTipTimer = null;   // var: the review can open (on refresh) before this line runs
+function setVideoMode(on) {
+  document.body.classList.toggle('video-mode', on);
+  $('btnVideo').classList.toggle('on', on);
+  store('videoMode', on ? '1' : '');
+  const tip = $('vmTip');
+  clearTimeout(vmTipTimer);
+  tip.hidden = !on;
+  tip.classList.remove('fade');
+  // the hint fades away by itself, so it isn't in the recording
+  if (on) vmTipTimer = setTimeout(() => { tip.classList.add('fade'); vmTipTimer = setTimeout(() => { tip.hidden = true; }, 450); }, 3500);
+  highlightMove();
+}
+$('btnVideo').onclick = () => setVideoMode(!document.body.classList.contains('video-mode'));
+
 document.addEventListener('keydown', (e) => {
   if (!DATA || $('viewer').hidden || e.target.matches('input, textarea, select')) return;
+  if (e.key === 'v' || e.key === 'V') { setVideoMode(!document.body.classList.contains('video-mode')); return; }
+  if (e.key === 'Escape' && document.body.classList.contains('video-mode') && !pendingPromo && !selected && !variation) {
+    setVideoMode(false); return;
+  }
   if (e.key === 'ArrowLeft') { navStep(-1); e.preventDefault(); }
   if (e.key === 'ArrowRight') { navStep(1); e.preventDefault(); }
   if (e.key === 'Home') { navFirst(); e.preventDefault(); }
