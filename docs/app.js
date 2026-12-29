@@ -1162,7 +1162,8 @@ function showReview(data, flip, view = null) {
   $('play').hidden = true;
   $('viewer').hidden = false;
   $('btnNew').hidden = false;
-  $('btnNew').innerHTML = '&#8592; Analyse another game';
+  // a reviewed game goes back to pick another; the demo board isn't a game, so it's just Home
+  $('btnNew').innerHTML = DATA.demo ? '&#8592; Home' : '&#8592; Analyse another game';
   store('activeView', 'review');
   if (recall('videoMode') === '1') setVideoMode(true);   // stays on while you record game after game
   buildHeader();
