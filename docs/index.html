@@ -646,7 +646,17 @@
   }
 
   /* ---- Video mode: a fixed 16:9 frame for recording (OBS + YouTube) ---- */
-  .vm-cam, .vm-mark { display: none; }
+  .vm-cam, .vm-mark, .vm-arrow-btn { display: none; }
+  /* video mode: a small arrow switch at the bottom, by the board */
+  body.video-mode .vm-arrow-btn {
+    display: flex; align-items: center; justify-content: center; position: absolute; z-index: 2;
+    left: calc(var(--vh) * 0.004); bottom: calc(var(--vh) * 0.004);
+    width: calc(var(--vh) * 0.026); height: calc(var(--vh) * 0.026); padding: 0; cursor: pointer;
+    font-size: calc(var(--vh) * 0.015); line-height: 1; border-radius: 50%;
+    background: #302e2b; color: #77736d; border: 1px solid #3d3b37; opacity: .75;
+  }
+  body.video-mode .vm-arrow-btn:hover { opacity: 1; }
+  body.video-mode .vm-arrow-btn.on { color: var(--accent); border-color: rgba(129,182,76,.6); }
   body.video-mode { background: #121110; overflow: hidden; }
   body.video-mode .topbar, body.video-mode #hero, body.video-mode #setup, body.video-mode .support,
   body.video-mode footer, body.video-mode #viewer .controls, body.video-mode #viewer .draw-hint,
@@ -917,6 +927,7 @@
       </div>
     </div>
     <div class="vm-mark" aria-hidden="true">danushchess.de</div>
+    <button type="button" class="vm-arrow-btn" id="vmArrowBtn" title="Show or hide Stockfish's arrows (B)" aria-label="Stockfish arrows">&#10140;</button>
     <div class="vm-tip" id="vmTip" hidden>Video mode · <b>F11</b> full screen · <b>&larr; &rarr;</b> moves · <b>Esc</b> or <b>V</b> to exit</div>
   </section>
 

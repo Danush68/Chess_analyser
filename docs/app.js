@@ -18,6 +18,10 @@ const GAME_LIST_LIMIT = 20;   // games fetched per page ("Load more" gets the ne
 
 // Move labels, in the order they're listed in the summary
 const LABEL_ORDER = ['Great', 'Book', 'Best', 'Excellent', 'Good', 'Inaccuracy', 'Mistake', 'Miss', 'Blunder'];
+// What people see. 'Excellent' stays the internal name (saved reviews use it), but it reads
+// as better than 'Best', so it's shown as 'Very good': Best > Very good > Good.
+const LABEL_NAMES = { Excellent: 'Very good' };
+const labelName = (l) => LABEL_NAMES[l] || l;
 const CLASS_COLORS = {
   Great: '#5c8bb0', Book: '#a3825f', Best: '#6f9a3d', Excellent: '#4f9a94', Good: '#6ba5c9',
   Inaccuracy: '#e0c04a', Mistake: '#e0912f', Miss: '#e0607a', Blunder: '#d64545',
@@ -1164,7 +1168,7 @@ function showReview(data, flip, view = null) {
   $('btnNew').hidden = false;
   // a reviewed game goes back to pick another; the demo board isn't a game, so it's just Home
   $('btnNew').innerHTML = DATA.demo ? '&#8592; Home' : '&#8592; Analyse another game';
-  $('btnBestArrow').hidden = !!DATA.demo;
+  syncArrowButtons();   // the demo board has its own arrow setting
   store('activeView', 'review');
   if (recall('videoMode') === '1') setVideoMode(true);   // stays on while you record game after game
   buildHeader();
@@ -1309,7 +1313,7 @@ function renderBoard(pos) {
         badge.className = 'move-badge';
         badge.style.background = CLASS_COLORS[pos.label] || '#888';
         badge.textContent = LABEL_SYMBOLS[pos.label] || '';
-        badge.title = pos.label;
+        badge.title = labelName(pos.label);
         sq.appendChild(badge);
       }
       if (vc === 0) {
@@ -1364,7 +1368,7 @@ function renderCaption(pos) {
   const dot = pos.color === 'White' ? pos.move_number + '.' : pos.move_number + '...';
   let html = '<strong>' + dot + ' ' + escapeHtml(pos.san) + '</strong>';
   if (pos.label) {
-    html += '<span class="badge" style="background:' + (CLASS_COLORS[pos.label] || '#888') + '">' + pos.label + '</span>';
+    html += '<span class="badge" style="background:' + (CLASS_COLORS[pos.label] || '#888') + '">' + labelName(pos.label) + '</span>';
   }
   // Always add the second line (empty when not needed) so the box keeps its height
   const end = gameEnd(pos);
@@ -1403,6 +1407,8 @@ function highlightMove() {
 const DRAW_COLORS = { default: '#f0a030', shift: '#3d8fd6', ctrl: '#e04848', best: '#6fbf3f' };
 let drawings = { arrows: [], marks: [] };   // squares stored as names, e.g. 'e2'
 let showBestArrow = true;
+// the demo board remembers its own arrow setting (on unless switched off)
+let showDemoArrows = recall('demoArrows') !== '0';
 let dragFrom = null;      // square where the right-button drag started
 let dragPreview = null;   // square under the mouse while dragging
 
@@ -1458,7 +1464,13 @@ function renderDrawings() {
   const pos = current();
   let svg = '';
   if (DATA?.demo) {
-    // demo board: no engine arrows, each move gets a label instead (Best, Mistake, Blunder…)
+    // demo board: Stockfish's top moves from here, the best one strong and the others faint
+    if (showDemoArrows && pos?.lines && !pos.pending) {
+      pos.lines.slice(0, 3).reverse().forEach((l, i, arr) => {
+        const best = i === arr.length - 1;
+        svg += arrowSvg(l.uci.slice(0, 2), l.uci.slice(2, 4), DRAW_COLORS.best, best ? 0.8 : 0.3);
+      });
+    }
   } else if (showBestArrow && pos && pos.best_uci && pos.label !== 'Book') {
     svg += arrowSvg(pos.best_uci.slice(0, 2), pos.best_uci.slice(2, 4), DRAW_COLORS.best, 0.75);
   }
@@ -1513,11 +1525,20 @@ function setupDrawing() {
 }
 
 function setBestArrow(on) {
-  showBestArrow = on;
-  store('bestArrow', on ? '1' : '0');
-  $('btnBestArrow').classList.toggle('on', on);
+  if (DATA?.demo) { showDemoArrows = on; store('demoArrows', on ? '1' : '0'); }
+  else { showBestArrow = on; store('bestArrow', on ? '1' : '0'); }
+  syncArrowButtons();
   if (DATA) renderDrawings();
 }
+const arrowsOn = () => (DATA?.demo ? showDemoArrows : showBestArrow);
+function syncArrowButtons() {
+  const on = arrowsOn();
+  for (const id of ['btnBestArrow', 'vmArrowBtn']) {
+    $(id).classList.toggle('on', on);
+    $(id).setAttribute('aria-pressed', String(on));
+  }
+}
+const toggleArrows = () => setBestArrow(!arrowsOn());
 
 // ---------------------------------------------------------------------------
 // Sliding pieces + sounds when stepping forward or playing a move
@@ -1732,7 +1753,7 @@ function renderVariation() {
     else if (i === 0) html += `<span class="movenum">${p.move_number}...</span>`;
     const color = p.label && p.label !== 'Best' ? ` style="color:${CLASS_COLORS[p.label]}"` : '';
     const active = i + 1 === variation.at ? ' active' : '';
-    html += `<span class="movesan${active}" data-var="${i + 1}"${color} title="${p.label || 'analysing…'}">${escapeHtml(p.san)}</span>`;
+    html += `<span class="movesan${active}" data-var="${i + 1}"${color} title="${p.label ? labelName(p.label) : 'analysing…'}">${escapeHtml(p.san)}</span>`;
   });
   html += '</div>';
   box.innerHTML = html;
@@ -1856,7 +1877,7 @@ function buildMoveList() {
     span.dataset.idx = i;
     span.textContent = p.san;
     if (p.label && p.label !== 'Best') span.style.color = CLASS_COLORS[p.label];
-    span.title = p.label || '';
+    span.title = p.label ? labelName(p.label) : '';
     span.onclick = () => goTo(i);
     // each move in its own cell, with the time it took next to it (when the PGN has clocks)
     const cell = document.createElement('span');
@@ -1890,7 +1911,7 @@ function buildSummary() {
   html += '<tr class="sub-row"><td>ACPL</td>' + sides.map((c) => `<td>${DATA.summary[c].acpl}</td>`).join('') + '</tr>';
   for (const label of LABEL_ORDER) {
     const color = CLASS_COLORS[label];
-    html += `<tr><td><span class="sym" style="background:${color}">${LABEL_SYMBOLS[label]}</span>${label}</td>` +
+    html += `<tr><td><span class="sym" style="background:${color}">${LABEL_SYMBOLS[label]}</span>${labelName(label)}</td>` +
       sides.map((c) => {
         const n = (DATA.summary[c].counts || {})[label] || 0;
         return `<td style="color:${n ? color : 'var(--muted)'}">${n}</td>`;
@@ -2016,7 +2037,8 @@ for (const card of document.querySelectorAll('.hero-card')) {
     if (r.top > window.innerHeight * 0.6) $('setup').scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 }
-$('btnBestArrow').onclick = () => setBestArrow(!showBestArrow);
+$('btnBestArrow').onclick = toggleArrows;
+$('vmArrowBtn').onclick = (e) => { toggleArrows(); e.currentTarget.blur(); };
 setBestArrow(recall('bestArrow') !== '0');
 $('btnFlip').onclick = () => { FLIP = !FLIP; update(); };
 
@@ -2114,7 +2136,7 @@ function renderDemoCaption(cap, pos) {
   const head = pos.ply === 0 ? (pos.fen === START_FEN ? 'Starting position' : 'Your position')
     : (pos.color === 'White' ? pos.move_number + '.' : pos.move_number + '...') + ' ' + pos.san;
   let html = '<strong>' + escapeHtml(head) + '</strong>';
-  if (pos.label) html += '<span class="badge" style="background:' + (CLASS_COLORS[pos.label] || '#888') + '">' + pos.label + '</span>';
+  if (pos.label) html += '<span class="badge" style="background:' + (CLASS_COLORS[pos.label] || '#888') + '">' + labelName(pos.label) + '</span>';
   if (pos.opening) html += ' <span class="demo-opening">' + escapeHtml(pos.opening) + '</span>';
   let line;
   if (b.isCheckmate()) line = 'Checkmate';
@@ -2273,7 +2295,7 @@ document.addEventListener('keydown', (e) => {
     else exitVariation();
   }
   if (e.key === 'f' || e.key === 'F') { FLIP = !FLIP; update(); }
-  if (e.key === 'b' || e.key === 'B') setBestArrow(!showBestArrow);
+  if (e.key === 'b' || e.key === 'B') toggleArrows();
 });
 
 // Play mode (practice games against Stockfish or a friend)

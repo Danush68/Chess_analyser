@@ -9,7 +9,7 @@
 ## Features
 
 - **Game review** for Chess.com and Lichess games (by username) or any pasted PGN
-  - Accuracy, best moves and labels for every move: Great, Book, Best, Excellent, Good,
+  - Accuracy, best moves and labels for every move: Great, Book, Best, Very good, Good,
     Inaccuracy, Mistake, Miss, Blunder
   - Opening names from the Lichess opening database
   - Eval bar, best-move arrow, "Best was …" hints
