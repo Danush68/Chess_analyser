@@ -2208,15 +2208,28 @@ function renderSetup() {
   $('setupTurn').onclick = (e) => { const b = e.target.closest('button'); if (b) { setupTurn = b.dataset.turn; renderSetup(); } };
   $('btnSetupStart').onclick = () => { setupBoard = fenToBoard(START_FEN); setupTurn = 'w'; renderSetup(); };
   $('btnSetupClear').onclick = () => { setupBoard = fenToBoard('8/8/8/8/8/8/8/8 w - - 0 1'); renderSetup(); };
-  $('setupFenInput').onchange = () => {
+  // a pasted FEN is read straight away: pieces and whose turn it is
+  function applySetupFen() {
     const fen = $('setupFenInput').value.trim();
-    try { new Chess(fen); setupBoard = fenToBoard(fen); setupTurn = fen.split(' ')[1] || 'w'; $('setupError').textContent = ''; renderSetup(); }
-    catch (err) { $('setupError').textContent = 'That FEN is not valid: ' + err.message; }
-  };
+    if (!fen) return false;
+    try {
+      new Chess(fen.split(' ').length >= 2 ? fen : fen + ' w - - 0 1');
+      setupBoard = fenToBoard(fen.split(' ').length >= 2 ? fen : fen + ' w - - 0 1');
+      setupTurn = fen.split(' ')[1] === 'b' ? 'b' : 'w';
+      $('setupError').textContent = '';
+      renderSetup();
+      return true;
+    } catch (err) { $('setupError').textContent = 'That FEN is not valid: ' + err.message; return false; }
+  }
+  $('setupFenInput').onchange = applySetupFen;
+  $('setupFenInput').addEventListener('paste', () => setTimeout(applySetupFen, 0));
   $('btnSetupCancel').onclick = () => $('setupDialog').close();
   $('btnSetupUse').onclick = () => {
+    // a FEN pasted a moment ago counts even if the field hasn't lost focus yet
+    if ($('setupFenInput').value.trim() !== setupFen() && !applySetupFen()) return;
     const fen = setupFen();
-    const kings = (fen.match(/K/g) || []).length === 1 && (fen.match(/k/g) || []).length === 1;
+    const placement = fen.split(' ')[0];   // only the pieces: the castling part "KQkq" has K's too
+    const kings = (placement.match(/K/g) || []).length === 1 && (placement.match(/k/g) || []).length === 1;
     if (!kings) { $('setupError').textContent = 'Each side needs exactly one king.'; return; }
     if (/^[^/]*[Pp]|[Pp][^/]*$/.test(fen.split(' ')[0])) { $('setupError').textContent = 'Pawns can\'t stand on the first or last row.'; return; }
     let b;
