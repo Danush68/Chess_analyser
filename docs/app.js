@@ -10,6 +10,7 @@ import { icon, LABEL_MARKS, END_MARKS } from './icons.js';
 import { setupShowcase } from './showcase.js';
 import { setupLabelChart } from './labels.js';
 import { isSacrifice } from './sacrifice.js';
+import { gameRating } from './rating.js';
 import { hasSeat } from './online.js';
 import { openingOf, reasonName, loadHistory, renderStats } from './stats.js';
 
@@ -1967,6 +1968,12 @@ function buildSummary() {
       `<td>${site.accuracy[c] != null ? Number(site.accuracy[c]).toFixed(1) : '–'}</td>`).join('') + '</tr>';
   }
   html += '<tr class="sub-row"><td>ACPL</td>' + sides.map((c) => `<td>${DATA.summary[c].acpl}</td>`).join('') + '</tr>';
+  const played = sides.map((c) => gameRating(c === 'White' ? DATA.whiteElo : DATA.blackElo, DATA.summary[c]));
+  if (played.some((r) => r != null)) {
+    html += '<tr class="acc-row rating-row" title="How strongly each side played in this game, estimated from accuracy, ACPL and their rating">' +
+      '<td>Game rating<small>estimate</small></td>' + sides.map((c, i) =>
+      `<td><span class="acc-box ${c === 'White' ? 'w' : 'b'}">${played[i] ?? '–'}</span></td>`).join('') + '</tr>';
+  }
   for (const label of LABEL_ORDER) {
     const color = CLASS_COLORS[label];
     html += `<tr><td><span class="sym" style="background:${color}">${LABEL_MARKS[label]}</span>${labelName(label)}</td>` +
