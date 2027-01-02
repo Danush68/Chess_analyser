@@ -21,6 +21,8 @@
 - **Play a friend** — online by sending a link (moves appear instantly, rematch, draw offers,
   reconnects after a refresh), or on the same device
   (games here never affect your Chess.com/Lichess rating)
+- **Phone view and PC view** — phones get an edge-to-edge board with the buttons at the bottom of the screen
+  (and a side-by-side layout when held sideways); the site picks the view by itself
 - Ratings and game counts, paged game list ("Load more"), arrows & highlights (right-click),
   board flipping, move sounds
 - Analysis runs in your browser: no sign-up, no tracking. Only online games use a small server part

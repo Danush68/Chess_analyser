@@ -583,6 +583,8 @@ async function lichessPager(username) {
 // ---------------------------------------------------------------------------
 
 const $ = (id) => document.getElementById(id);
+// The phone view is switched on by the script in index.html's <head>
+const isPhone = () => document.documentElement.classList.contains('phone');
 let source = 'chesscom';
 let busy = false;
 
@@ -895,7 +897,7 @@ async function openStats() {
   $('hero').hidden = true;
   $('statsView').hidden = false;
   $('btnNew').hidden = false;
-  $('btnNew').innerHTML = '&#8592; Back to games';
+  $('btnNew').innerHTML = '&#8592; Back<span class="long"> to games</span>';
   const root = $('statsView');
   root.querySelector('.st-head').innerHTML = `<h2>${escapeHtml(username)}</h2>`;
   root.querySelector('.st-body').innerHTML = '<p class="muted st-loading">Loading your games…</p>';
@@ -1167,10 +1169,10 @@ function showReview(data, flip, view = null) {
   $('viewer').hidden = false;
   $('btnNew').hidden = false;
   // a reviewed game goes back to pick another; the demo board isn't a game, so it's just Home
-  $('btnNew').innerHTML = DATA.demo ? '&#8592; Home' : '&#8592; Analyse another game';
+  $('btnNew').innerHTML = DATA.demo ? '&#8592; Home' : '&#8592; <span class="long">Analyse another game</span><span class="short">Back</span>';
   syncArrowButtons();   // the demo board has its own arrow setting
   store('activeView', 'review');
-  if (recall('videoMode') === '1') setVideoMode(true);   // stays on while you record game after game
+  if (recall('videoMode') === '1' && !isPhone()) setVideoMode(true);   // stays on while you record game after game
   buildHeader();
   buildMoveList();
   buildSummary();
@@ -1342,6 +1344,7 @@ function renderEval(pos) {
   const whitePct = Math.max(2, Math.min(98, 50 + 50 * Math.tanh(pos.cp / 350)));
   const fill = $('evalFill');
   fill.style.height = whitePct + '%';
+  fill.style.setProperty('--white', whitePct + '%');   // the phone view's bar is horizontal
   // White's share grows from White's end of the bar
   fill.style.top = FLIP ? '0' : 'auto';
   fill.style.bottom = FLIP ? 'auto' : '0';
@@ -1352,6 +1355,7 @@ function renderEval(pos) {
   const lbl = $('evalLabel');
   lbl.style.top = atBottom ? 'auto' : '2px';
   lbl.style.bottom = atBottom ? '2px' : 'auto';
+  lbl.classList.toggle('white-ahead', whiteAhead);
   lbl.style.color = whiteAhead ? '#333' : '#f5f5f5';
   const m = /Mate in (-?\d+)/.exec(pos.display);
   lbl.textContent = pos.display === 'Checkmate' ? '#' : m ? 'M' + Math.abs(m[1]) : Math.abs(pos.cp / 100).toFixed(1);
@@ -1384,14 +1388,22 @@ function renderCaption(pos) {
   cap.innerHTML = html;
 }
 
+// Phone view: the move list is one line, keep the current move in the middle of it
+function centreInStrip(list, el) {
+  const l = list.getBoundingClientRect(), r = el.getBoundingClientRect();
+  list.scrollLeft += r.left + r.width / 2 - (l.left + l.width / 2);
+}
+
 function highlightMove() {
   const prev = document.querySelector('.movesan.active');
   if (prev) prev.classList.remove('active');
   const el = document.querySelector('.movesan[data-idx="' + idx + '"]');
+  if (!el && isPhone()) $('moveList').scrollLeft = 0;
   if (el) {
     el.classList.add('active');
     // scroll only the move list, never the whole page
     const list = $('moveList');
+    if (isPhone()) { centreInStrip(list, el); return; }
     const top = el.offsetTop - list.offsetTop;
     if (top < list.scrollTop) list.scrollTop = top - 4;
     else if (top + el.offsetHeight > list.scrollTop + list.clientHeight) {
@@ -2031,7 +2043,7 @@ for (const card of document.querySelectorAll('.hero-card')) {
     }
     selectSource(src);
     const focus = mode === 'pgn' ? 'pgnText' : mode === 'play' || mode === 'friend' ? 'btnPlayStart' : 'username';
-    $(focus).focus({ preventScroll: true });
+    if (!isPhone()) $(focus).focus({ preventScroll: true });   // on a phone this would pop up the keyboard
     // on small screens the panel may be below the fold
     const r = $('setup').getBoundingClientRect();
     if (r.top > window.innerHeight * 0.6) $('setup').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -2268,6 +2280,7 @@ var vmTipTimer = null;   // var: the review can open (on refresh) before this li
 function setVideoMode(on) {
   document.body.classList.toggle('video-mode', on);
   $('btnVideo').classList.toggle('on', on);
+  window.updateViewMode();
   store('videoMode', on ? '1' : '');
   const tip = $('vmTip');
   clearTimeout(vmTipTimer);
@@ -2306,6 +2319,7 @@ const play = setupPlay({
   playSound, soundForSan,
   openDemo: () => openDemo(),
   pieceSet: () => pieceSet,
+  isPhone, centreInStrip,
   onShow() {
     $('setup').hidden = true;
     $('hero').hidden = true;
@@ -2346,10 +2360,15 @@ function reservePlayHeight() {
   $('modes').style.minHeight = Math.ceil(tallest) + 'px';
 }
 reservePlayHeight();
+// turning the phone or resizing into the other view
+window.addEventListener('viewmode', () => {
+  if (DATA && !$('viewer').hidden) highlightMove();
+  else if (!$('play').hidden) play.rerender();
+});
 let resizeTimer = null;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => { $('modes').style.minHeight = ''; reservePlayHeight(); }, 150);
+  resizeTimer = setTimeout(() => { if (isPhone()) return; $('modes').style.minHeight = ''; reservePlayHeight(); }, 150);
 });
 // Someone opening a friend's game link for the first time: ask their name, then join
 function askNameThenJoin(room) {

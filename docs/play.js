@@ -32,7 +32,7 @@ const AUTO_FLIP_DELAY = 600;   // friend games: pause after a move before turnin
 const DRAW_COLORS = { default: '#f0a030', shift: '#3d8fd6', ctrl: '#e04848' };
 
 export function setupPlay(api) {
-  const { Chess, $, store, recall, escapeHtml, createEngine, pieceSet, onAnalyse, onShow, playSound, soundForSan, openDemo } = api;
+  const { Chess, $, store, recall, escapeHtml, createEngine, pieceSet, onAnalyse, onShow, playSound, soundForSan, openDemo, isPhone, centreInStrip } = api;
 
   let game = null;          // chess.js game being played
   let settings = null;      // { mode: 'computer' | 'friend', youWhite, level }
@@ -508,10 +508,9 @@ export function setupPlay(api) {
   }
 
   function squareAt(x, y) {
-    const r = $('playBoard').getBoundingClientRect();
-    const inner = r.width - 20;                       // board has a 10px border
-    const vc = Math.floor(((x - r.left - 10) / inner) * 8);
-    const vr = Math.floor(((y - r.top - 10) / inner) * 8);
+    const r = $('playDraw').getBoundingClientRect();   // exactly the 8x8 squares, without the board's border
+    const vc = Math.floor(((x - r.left) / r.width) * 8);
+    const vr = Math.floor(((y - r.top) / r.height) * 8);
     if (vc < 0 || vc > 7 || vr < 0 || vr > 7) return null;
     const c = flip ? 7 - vc : vc;
     const row = flip ? 7 - vr : vr;
@@ -545,7 +544,7 @@ export function setupPlay(api) {
         const ghost = document.createElement('img');
         ghost.className = 'drag-ghost';
         ghost.src = `pieces/${pieceSet()}/${p.color}${p.type.toUpperCase()}.svg`;
-        const size = ($('playBoard').getBoundingClientRect().width - 20) / 8;
+        const size = $('playDraw').getBoundingClientRect().width / 8;
         ghost.style.width = ghost.style.height = size + 'px';
         document.body.appendChild(ghost);
         drag.ghost = ghost;
@@ -668,7 +667,7 @@ export function setupPlay(api) {
     const img = $('playBoard').querySelector(`[data-sq="${to}"] .piece-svg`);
     if (!img) return;
     const [x1, y1] = centre(from), [x2, y2] = centre(to);
-    const size = ($('playBoard').getBoundingClientRect().width - 20) / 8;
+    const size = $('playDraw').getBoundingClientRect().width / 8;
     img.style.transition = 'none';
     img.style.transform = `translate(${(x1 - x2) * size}px, ${(y1 - y2) * size}px)`;
     img.style.zIndex = '6';
@@ -779,7 +778,7 @@ export function setupPlay(api) {
       const what = viewPly === 0 ? 'Starting position'
         : `${Math.ceil(viewPly / 2)}${viewPly % 2 ? '.' : '...'} ${escapeHtml(hist[viewPly - 1])}`;
       status = `<strong>Looking back: ${what}</strong>` +
-        '<div class="alt">Press » or End to return to the game</div>';
+        '<div class="alt">Press »<span class="long"> or End</span> to return to the game</div>';
     } else if (online()) status = onlineStatus();
     else if (over) status = `<strong>${escapeHtml(over.result)}</strong><div class="alt"><span class="end-text">${escapeHtml(endText())}</span></div>`;
     else if (thinking) status = '<strong>Computer is thinking…</strong><div class="alt"></div>';
@@ -803,7 +802,11 @@ export function setupPlay(api) {
     const list = $('playMoves');
     list.innerHTML = html || '<span class="vs">No moves yet</span>';
     for (const elm of list.querySelectorAll('[data-ply]')) elm.onclick = () => goToPly(parseInt(elm.dataset.ply, 10));
-    if (viewPly === null) list.scrollTop = list.scrollHeight;
+    $('play').classList.toggle('over', !!over);
+    if (isPhone()) {
+      const active = list.querySelector('.active');
+      if (active) centreInStrip(list, active); else list.scrollLeft = 0;
+    } else if (viewPly === null) list.scrollTop = list.scrollHeight;
     else list.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
     for (const id of ['btnPlayFirst', 'btnPlayPrev']) $(id).disabled = at === 0;
     for (const id of ['btnPlayNext', 'btnPlayLast']) $(id).disabled = viewPly === null;
