@@ -823,6 +823,13 @@ export function setupPlay(api) {
     list.innerHTML = html || '<span class="vs">No moves yet</span>';
     for (const elm of list.querySelectorAll('[data-ply]')) elm.onclick = () => goToPly(parseInt(elm.dataset.ply, 10));
     $('play').classList.toggle('over', !!over);
+    // full screen hides the panel, except when there is something you have to know or answer
+    const other = online() && (net.you === 'w' ? 'b' : 'w');
+    const offer = online() && !over && !!net.state && net.state.drawOffer === other && net.you !== 'spectator';
+    const notice = viewPly !== null || offer || (online() && (!!net.fatal || !!net.error || net.status !== 'connected' ||
+      !net.state || !net.state.players[other].joined || !net.state.players[other].online));
+    $('play').classList.toggle('offer', offer);
+    $('play').classList.toggle('notice', notice);
     if (isPhone()) {
       const active = list.querySelector('.active');
       if (active) centreInStrip(list, active); else list.scrollLeft = 0;
@@ -1015,6 +1022,7 @@ export function setupPlay(api) {
       return true;
     },
     rerender() { if (game) render(); },
+    toLive() { if (game) goToPly(plies()); },
     stopThinking() { thinkToken++; thinking = false; },
     joinOnline,
     // leaving the Play screen: close the online connection (the link still works later)

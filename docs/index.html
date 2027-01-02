@@ -9,6 +9,9 @@
 <link rel="canonical" href="https://danushchess.de/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<!-- added to the Home Screen, the site opens like an app, without the browser's bars -->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Chess">
 <!-- link previews (WhatsApp, Discord, Reddit, X, …) -->
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://danushchess.de/">
@@ -925,6 +928,69 @@
   @media (pointer: coarse) {   /* a dragged piece is bigger and above the finger, so you can see it */
     html.phone .drag-ghost { transform: translate(-50%, -85%) scale(1.6); }
   }
+
+  /* ---- Full screen on phones ----
+     <html class="phone full">, switched in app.js. The board, the players and their clocks fill the
+     screen. Done with CSS because Safari on iPhones has no full screen for web pages; where the
+     browser does, its bars go away as well. What a game needs you to answer still shows. */
+  #btnFull, .full-bar { display: none; }
+  html.phone .page:has(#viewer:not([hidden])) #btnFull, html.phone .page:has(#play:not([hidden])) #btnFull { display: inline-flex; }
+  html.phone.full {
+    --vh100: 100vh;
+    --name-h: 44px;      /* a player's line */
+    --full-bar: 60px;    /* the buttons at the bottom */
+    --note: 0px;         /* room for a message under the board */
+    --safe-x: calc(env(safe-area-inset-left) + env(safe-area-inset-right));
+    --safe-y: calc(env(safe-area-inset-top) + env(safe-area-inset-bottom));
+  }
+  @supports (height: 100dvh) { html.phone.full { --vh100: 100dvh; } }
+  html.phone.full, html.phone.full body { overflow: hidden; overscroll-behavior: none; }
+  html.phone.full .page > .topbar, html.phone.full .page > .support, html.phone.full .page > footer { display: none; }
+  html.phone.full #viewer, html.phone.full #play {
+    /* 16px: the review's eval bar where it lies flat; --eval-w: where it stands beside the board */
+    --sq: min(calc((100vw - var(--safe-x) - var(--eval-w, 0px)) / 8),
+              calc((var(--vh100) - var(--safe-y) - 2 * var(--name-h) - var(--full-bar) - var(--note) - 16px) / 8));
+    position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; justify-content: center; margin: 0;
+    height: var(--vh100); background: var(--bg);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) calc(var(--full-bar) + env(safe-area-inset-bottom)) env(safe-area-inset-left);
+  }
+  html.phone.full #play:is(.over, .notice) { --note: 110px; }
+  html.phone.full #play:has(.share-link) { --note: 190px; }
+  html.phone.full .player-bar, html.phone.full .player-bar.with-eval { height: var(--name-h); font-size: 17px; }
+  html.phone.full .cap-clock { font-size: 20px; padding: 4px 10px; min-width: 84px; }
+  html.phone.full :is(#viewer, #play) .side-panel > :is(*, .controls, .play-buttons) { display: none; }
+  html.phone.full #play:is(.over, .notice) .side-panel > #playStatus { display: block; margin-top: 4px; }
+  html.phone.full #play.over .side-panel > .row:last-child { display: flex; order: 0; }
+  /* a friend offers a draw: the button to accept it */
+  html.phone.full #play.offer:not(.over) .side-panel > .play-buttons { display: flex; position: static; height: auto; margin: 0; padding: 0; border: 0; background: none; }
+  html.phone.full #play.offer .play-buttons > :not(#btnPlayDraw) { display: none; }
+  html.phone.full .full-bar {
+    position: fixed; z-index: 31; right: 0; bottom: 0; left: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+    height: calc(var(--full-bar) + env(safe-area-inset-bottom));
+    padding: 0 calc(12px + env(safe-area-inset-right)) env(safe-area-inset-bottom) calc(12px + env(safe-area-inset-left));
+  }
+  .full-bar .btn { min-width: 52px; min-height: 44px; justify-content: center; font-size: 20px; }
+  .full-bar .full-step { flex: 1; }
+  .page:has(#viewer[hidden]) .full-step { display: none; }   /* only a review has moves to step through */
+  .full-tip { flex: 1; margin: 0; font-size: 13px; line-height: 1.35; color: var(--muted); }
+  .full-tip button { padding: 8px 4px; margin: -8px 0; border: 0; background: none; color: var(--cta); font: inherit; font-weight: 700; }
+  .page:has(#viewer:not([hidden])) .full-tip { position: absolute; right: 12px; bottom: 100%; left: 12px; }
+
+  /* sideways: the board takes the whole height, the players sit beside it level with their own side */
+  html.phone.full.landscape #viewer, html.phone.full.landscape #play {
+    --side: 210px;       /* at least this much beside the board */
+    --sq: min(calc((var(--vh100) - var(--safe-y) - 16px) / 8), calc((100vw - var(--safe-x) - var(--eval-w, 0px) - var(--side)) / 8));
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  html.phone.full.landscape #viewer > .app, html.phone.full.landscape #play > .app {
+    display: grid; grid-template: auto minmax(0, 1fr) auto / auto minmax(0, 1fr); height: 100%; align-items: center;
+  }
+  html.phone.full.landscape .board-col { display: contents; }
+  html.phone.full.landscape .board-wrap { grid-area: 1 / 1 / 4 / 2; }
+  html.phone.full.landscape .player-bar, html.phone.full.landscape .player-bar.with-eval { width: auto; padding: 0 12px; }
+  html.phone.full.landscape .board-wrap ~ .player-bar { grid-area: 3 / 2; margin-bottom: 60px; }
+  html.phone.full.landscape .side-panel { grid-area: 2 / 2; width: auto; max-height: 100%; }
+  html.phone.full.landscape .full-bar { left: auto; width: calc(100vw - var(--safe-x) - 100vh); min-width: 210px; }
 </style>
 </head>
 <body>
@@ -964,12 +1030,15 @@
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/></symbol>
   <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+  <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
+  <symbol id="i-minimize" viewBox="0 0 24 24"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></symbol>
 </svg>
 
 <div class="page">
   <div class="topbar">
     <h1><img class="brand-mark" src="pieces/cburnett/wN.svg" alt="">Chess Analyser</h1>
     <div class="row">
+      <button class="icon-btn" id="btnFull" title="Full screen" aria-label="Full screen"><svg class="ico" aria-hidden="true"><use href="#i-maximize"/></svg></button>
       <button class="icon-btn" id="btnSound" title="Sounds" aria-label="Sounds"><svg class="ico" aria-hidden="true"><use href="#i-volume-2"/></svg></button>
       <button class="btn" id="btnNew" hidden><svg class="ico" aria-hidden="true"><use href="#i-arrow-left"/></svg>Analyse another game</button>
     </div>
@@ -1264,6 +1333,14 @@
       </div>
     </div>
   </section>
+
+  <!-- full screen on phones: the only buttons left -->
+  <div class="full-bar" id="fullBar">
+    <button type="button" class="btn full-step" id="btnFullPrev" aria-label="Previous move"><svg class="ico" aria-hidden="true"><use href="#i-chevron-left"/></svg></button>
+    <button type="button" class="btn full-step" id="btnFullNext" aria-label="Next move"><svg class="ico" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+    <p class="full-tip" id="fullTip" hidden>To lose Safari's bars too, tap Share, then Add to Home Screen. <button type="button" id="btnFullTip">Got it</button></p>
+    <button type="button" class="btn" id="btnFullExit" title="Exit full screen" aria-label="Exit full screen"><svg class="ico" aria-hidden="true"><use href="#i-minimize"/></svg></button>
+  </div>
 
   <div class="support">
     <a href="https://paypal.me/DanushVenkatesh"
