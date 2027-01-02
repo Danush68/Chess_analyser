@@ -3,6 +3,7 @@
 // Nothing here talks to Chess.com or Lichess, so these games never affect a rating.
 
 import { renderPlayerBar } from './captured.js';
+import { icon, END_MARKS } from './icons.js';
 import { createRoom, connectRoom } from './online.js';
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
@@ -439,7 +440,7 @@ export function setupPlay(api) {
     const shareBox = `<div class="share-link"><input id="onlineLink" readonly value="${escapeHtml(link)}">` +
       '<button class="btn" id="btnCopyLink">Copy link</button>' +
       (navigator.share ? '<button class="btn" id="btnShareLink">Share</button>' : '') + '</div>';
-    if (net.fatal) return `<strong>${escapeHtml(net.fatal)}</strong><div class="alt">Press ← Back to start a new game.</div>`;
+    if (net.fatal) return `<strong>${escapeHtml(net.fatal)}</strong><div class="alt">Press Back to start a new game.</div>`;
     if (!s || net.status !== 'connected') {
       return `<strong>${net.status === 'reconnecting' ? 'Connection lost, reconnecting…' : 'Connecting…'}</strong><div class="alt"></div>`;
     }
@@ -461,7 +462,7 @@ export function setupPlay(api) {
         `${rem ? '<br>' + rem : ''}</div>${away}`;
     }
     let alt = game.inCheck() ? 'Check!' : '';
-    if (s.drawOffer === other) alt = `${friend} offers a draw. Press ½ Accept draw, or just make a move to decline.`;
+    if (s.drawOffer === other) alt = `${friend} offers a draw. Press Accept draw, or just make a move to decline.`;
     else if (s.drawOffer === net.you) alt = 'Draw offered, waiting for an answer…';
     const head = isYourTurn() ? 'Your move' : `${friend} is thinking…`;
     return `<strong>${head}</strong><div class="alt">${err || escapeHtml(alt)}</div>${away}`;
@@ -512,7 +513,7 @@ export function setupPlay(api) {
     const box = $('playPromo');
     box.innerHTML = ['q', 'r', 'b', 'n'].map((p) =>
       `<button data-p="${p}"><img src="pieces/${pieceSet()}/${color}${p.toUpperCase()}.svg" alt="${p}"></button>`).join('') +
-      '<button class="cancel" data-p="">✕</button>';
+      '<button class="cancel" data-p="" aria-label="Cancel">' + icon('x') + '</button>';
     for (const b of box.querySelectorAll('button')) {
       b.onclick = (e) => {
         e.stopPropagation();
@@ -731,10 +732,10 @@ export function setupPlay(api) {
           if (over && live && p.type === 'k') {
             const b = document.createElement('span');
             if (!over.winner) { b.className = 'result-badge draw'; b.textContent = '½'; }
-            else if (over.winner === p.color) { b.className = 'result-badge win'; b.textContent = '♚'; }
+            else if (over.winner === p.color) { b.className = 'result-badge win'; b.innerHTML = icon('crown'); }
             else {
               b.className = 'result-badge loss';
-              b.textContent = over.reason === 'checkmate' ? '#' : '⚑';
+              b.innerHTML = END_MARKS[over.reason] || icon('flag');
             }
             b.title = endText();
             sq.appendChild(b);
@@ -789,7 +790,7 @@ export function setupPlay(api) {
       return ` <span class="online-dot${on ? ' on' : ''}" title="${on ? 'Online' : 'Offline'}"></span>`;
     };
     $('playInfo').innerHTML = `<strong>${escapeHtml(n.w)}</strong>${dot('w')} <span class="vs">vs</span> <strong>${escapeHtml(n.b)}</strong>${dot('b')}${level}` +
-      `<br><span class="vs">${online() ? 'Online game with a friend — not rated anywhere' : 'Practice game — not rated anywhere'}</span>`;
+      `<br><span class="vs">${online() ? 'Online game with a friend, not rated anywhere' : 'Practice game, not rated anywhere'}</span>`;
 
     let status;
     if (viewPly !== null) {
@@ -797,14 +798,14 @@ export function setupPlay(api) {
       const what = viewPly === 0 ? 'Starting position'
         : `${Math.ceil(viewPly / 2)}${viewPly % 2 ? '.' : '...'} ${escapeHtml(hist[viewPly - 1])}`;
       status = `<strong>Looking back: ${what}</strong>` +
-        '<div class="alt">Press »<span class="long"> or End</span> to return to the game</div>';
+        `<div class="alt">Press ${icon('chevrons-right')}<span class="long"> or End</span> to return to the game</div>`;
     } else if (online()) status = onlineStatus();
     else if (over) status = `<strong>${escapeHtml(over.result)}</strong><div class="alt"><span class="end-text">${escapeHtml(endText())}</span></div>`;
     else if (thinking) status = '<strong>Computer is thinking…</strong><div class="alt"></div>';
     else {
       const side = game.turn() === 'w' ? 'White' : 'Black';
       const who = settings.mode === 'friend' ? `${side} to move` : 'Your move';
-      const hintText = hint ? `Hint: ${escapeHtml(hint.from)} → ${escapeHtml(hint.to)}` : (game.inCheck() ? 'Check!' : '');
+      const hintText = hint ? `Hint: ${escapeHtml(hint.from)} to ${escapeHtml(hint.to)}` : (game.inCheck() ? 'Check!' : '');
       status = `<strong>${who}</strong><div class="alt">${hintText}</div>`;
     }
     $('playStatus').innerHTML = status;
@@ -838,13 +839,13 @@ export function setupPlay(api) {
     $('btnPlayDraw').hidden = settings.mode === 'computer';
     $('btnPlayAutoFlip').hidden = settings.mode !== 'friend';
     $('btnPlayAutoFlip').classList.toggle('on', autoFlipOn());
-    $('btnPlayAutoFlip').innerHTML = '&#10227; Auto-flip ' + (autoFlipOn() ? 'on' : 'off');
+    $('btnPlayAutoFlip').innerHTML = icon('refresh-cw') + 'Auto-flip ' + (autoFlipOn() ? 'on' : 'off');
     $('btnPlayDraw').disabled = !!over;
     $('btnPlayAnalyse').disabled = !hist.length || thinking;
     $('btnPlayAnalyse').textContent = over ? 'Analyse this game' : 'Analyse so far';
     $('btnPlayNew').textContent = 'New game';
-    $('btnPlayDraw').innerHTML = '&#189; Draw';
-    $('btnPlayResign').innerHTML = '&#9873; Resign';
+    $('btnPlayDraw').innerHTML = icon('handshake') + 'Draw';
+    $('btnPlayResign').innerHTML = icon('flag') + 'Resign';
     if (online()) {
       const s = net.state;
       const playing = !!s && (net.you === 'w' || net.you === 'b') && s.players.w.joined && s.players.b.joined;
@@ -852,10 +853,10 @@ export function setupPlay(api) {
       const live = playing && net.status === 'connected' && !net.fatal;
       $('btnPlayResign').disabled = !live || !!over;
       $('btnPlayDraw').disabled = !live || !!over || (s && s.drawOffer === net.you);
-      if (s && s.drawOffer === other) $('btnPlayDraw').innerHTML = '&#189; Accept draw';
-      else if (s && s.drawOffer === net.you) $('btnPlayDraw').innerHTML = '&#189; Draw offered';
-      else $('btnPlayDraw').innerHTML = '&#189; Offer draw';
-      if (net.resignArmed) $('btnPlayResign').innerHTML = '&#9873; Click again to resign';
+      if (s && s.drawOffer === other) $('btnPlayDraw').innerHTML = icon('handshake') + 'Accept draw';
+      else if (s && s.drawOffer === net.you) $('btnPlayDraw').innerHTML = icon('handshake') + 'Draw offered';
+      else $('btnPlayDraw').innerHTML = icon('handshake') + 'Offer draw';
+      if (net.resignArmed) $('btnPlayResign').innerHTML = icon('flag') + 'Click again to resign';
       $('btnPlayNew').textContent = s && s.rematch && s.rematch[other] ? 'Accept rematch' : 'Rematch';
       $('btnPlayNew').disabled = !live || !over || (s && s.rematch[net.you]);
     } else $('btnPlayNew').disabled = false;
