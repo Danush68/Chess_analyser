@@ -1,8 +1,8 @@
-# ♞ Chess Analyser
+# Chess Analyser
 
 **Free Stockfish analysis of your Chess.com & Lichess games — right in your browser.**
 
-👉 **Live site: [danushchess.de](https://danushchess.de)**
+**Live site: [danushchess.de](https://danushchess.de)**
 
 ![Chess Analyser](docs/og-image.jpg)
 
@@ -34,6 +34,9 @@
 | `docs/` | The website (plain HTML/CSS/JavaScript, no build step) |
 | `docs/engine/` | [Stockfish.js](https://github.com/nmrugg/stockfish.js) (WebAssembly), runs in a Web Worker |
 | `docs/vendor/chess.js` | [chess.js](https://github.com/jhlywa/chess.js) for move rules and PGN parsing |
+| `docs/icons.js` | The icons: [Lucide](https://lucide.dev) line icons (no emojis on the site) |
+| `docs/showcase.js` | The example game playing on the start page |
+| `docs/fonts/` | Gabarito and Figtree (SIL Open Font License) |
 | `docs/openings.json` | Opening positions from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) |
 | `src/index.js` | Server part for online games: one Cloudflare Durable Object per game passes the moves between the players |
 | `wrangler.jsonc` | Cloudflare settings: publishes `docs/` and the server part |
@@ -87,4 +90,4 @@ You need a Stockfish binary from [stockfishchess.org](https://stockfishchess.org
 
 ## Support
 
-If you enjoy it: ☕ [paypal.me/DanushVenkatesh](https://paypal.me/DanushVenkatesh)
+If you enjoy it: [paypal.me/DanushVenkatesh](https://paypal.me/DanushVenkatesh)

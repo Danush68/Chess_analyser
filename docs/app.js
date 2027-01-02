@@ -6,6 +6,8 @@ import { Chess } from './vendor/chess.js';
 import { setupPlay } from './play.js';
 import { playSound, soundForSan, soundsOn, setSoundsOn } from './sounds.js';
 import { renderPlayerBar } from './captured.js';
+import { icon, LABEL_MARKS, END_MARKS } from './icons.js';
+import { setupShowcase } from './showcase.js';
 import { hasSeat } from './online.js';
 import { openingOf, reasonName, loadHistory, renderStats } from './stats.js';
 
@@ -23,8 +25,8 @@ const LABEL_ORDER = ['Great', 'Book', 'Best', 'Excellent', 'Good', 'Inaccuracy',
 const LABEL_NAMES = { Excellent: 'Very good' };
 const labelName = (l) => LABEL_NAMES[l] || l;
 const CLASS_COLORS = {
-  Great: '#5c8bb0', Book: '#a3825f', Best: '#6f9a3d', Excellent: '#4f9a94', Good: '#6ba5c9',
-  Inaccuracy: '#e0c04a', Mistake: '#e0912f', Miss: '#e0607a', Blunder: '#d64545',
+  Great: '#7ab8f5', Book: '#d6b083', Best: '#a5d65f', Excellent: '#5fd3b8', Good: '#a9cfe6',
+  Inaccuracy: '#f6d64f', Mistake: '#ffa64d', Miss: '#ff94b4', Blunder: '#ff7a6e',
 };
 const MATE_SCORE = 100000;
 const EVAL_CAP = 1000; // evals capped at +/-10 pawns; mates would wreck averages
@@ -400,7 +402,7 @@ async function getJson(url) {
   try {
     resp = await fetch(url);
   } catch {
-    throw new Error('Network error — check your connection and try again.');
+    throw new Error('Network error. Check your connection and try again.');
   }
   if (resp.status === 404) throw new Error('User not found. Check the username.');
   if (!resp.ok) throw new Error('The server returned an error (' + resp.status + ').');
@@ -526,7 +528,7 @@ async function lichessPager(username) {
     try {
       resp = await fetch(url, { headers: { Accept: 'application/x-ndjson' } });
     } catch {
-      throw new Error('Network error — check your connection and try again.');
+      throw new Error('Network error. Check your connection and try again.');
     }
     if (resp.status === 404) throw new Error('User not found. Check the username.');
     if (resp.status === 429) throw new Error('Lichess is rate-limiting requests. Wait a minute and try again.');
@@ -610,7 +612,11 @@ const modeOf = (src) => {
   return src;
 };
 function highlightCard() {
-  for (const c of document.querySelectorAll('.hero-card')) c.classList.toggle('active', c.dataset.mode === modeOf(source));
+  for (const c of document.querySelectorAll('.hero-card')) {
+    const on = c.dataset.mode === modeOf(source);
+    c.classList.toggle('active', on);
+    c.setAttribute('aria-pressed', on);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -816,7 +822,7 @@ function renderMoreButton() {
     const behind = search.pager.site === 'Chess.com' ? search.statsTotal - search.shown - skipped : 0;
     more.innerHTML = `<span class="muted">All ${fmt(search.shown)} games shown` +
       (skipped ? ` · ${fmt(skipped)} not listed (Chess960, other variants or aborted games can't be analysed)` : '') +
-      (behind > 0 ? `<br>${fmt(behind)} recent game${behind > 1 ? 's are' : ' is'} not in Chess.com's archive yet — ` +
+      (behind > 0 ? `<br>${fmt(behind)} recent game${behind > 1 ? 's are' : ' is'} not in Chess.com's archive. ` +
         'Chess.com publishes games with a delay of up to about 12 hours.' : '') +
       '</span>';
     list.appendChild(more);
@@ -897,7 +903,7 @@ async function openStats() {
   $('hero').hidden = true;
   $('statsView').hidden = false;
   $('btnNew').hidden = false;
-  $('btnNew').innerHTML = '&#8592; Back<span class="long"> to games</span>';
+  $('btnNew').innerHTML = icon('arrow-left') + '<span>Back<span class="long"> to games</span></span>';
   const root = $('statsView');
   root.querySelector('.st-head').innerHTML = `<h2>${escapeHtml(username)}</h2>`;
   root.querySelector('.st-body').innerHTML = '<p class="muted st-loading">Loading your games…</p>';
@@ -1131,10 +1137,6 @@ async function startAnalysis(pgn, flip, info = null) {
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 // One piece set: the classic Lichess "cburnett" pieces (GPLv2+, free for any use)
 const pieceSet = 'cburnett';
-const LABEL_SYMBOLS = {
-  Great: '!', Book: '≡', Best: '★', Excellent: '✓', Good: '✓',
-  Inaccuracy: '?!', Mistake: '?', Miss: '✕', Blunder: '??',
-};
 
 let DATA = null;
 let positions = [];
@@ -1169,7 +1171,7 @@ function showReview(data, flip, view = null) {
   $('viewer').hidden = false;
   $('btnNew').hidden = false;
   // a reviewed game goes back to pick another; the demo board isn't a game, so it's just Home
-  $('btnNew').innerHTML = DATA.demo ? '&#8592; Home' : '&#8592; <span class="long">Analyse another game</span><span class="short">Back</span>';
+  $('btnNew').innerHTML = DATA.demo ? icon('arrow-left') + 'Home' : icon('arrow-left') + '<span class="long">Analyse another game</span><span class="short">Back</span>';
   syncArrowButtons();   // the demo board has its own arrow setting
   store('activeView', 'review');
   if (recall('videoMode') === '1' && !isPhone()) setVideoMode(true);   // stays on while you record game after game
@@ -1256,8 +1258,6 @@ function gameEnd(pos) {
   return { winner, how, text: `${name} won by ${how === 'time' ? 'timeout' : how}` };
 }
 
-const END_SYMBOLS = { checkmate: '#', resignation: '⚑', abandonment: '⚑', time: '◔' };
-
 function resultBadge(end, kingColor) {
   const b = document.createElement('span');
   if (end.winner === null) {
@@ -1266,11 +1266,11 @@ function resultBadge(end, kingColor) {
     b.title = end.text;
   } else if (end.winner === kingColor) {
     b.className = 'result-badge win';
-    b.textContent = '♚';
+    b.innerHTML = icon('crown');
     b.title = 'Winner';
   } else {
     b.className = 'result-badge loss';
-    b.textContent = END_SYMBOLS[end.how] || '⚑';
+    b.innerHTML = END_MARKS[end.how] || icon('flag');
     b.title = end.text;
   }
   return b;
@@ -1314,7 +1314,7 @@ function renderBoard(pos) {
         const badge = document.createElement('span');
         badge.className = 'move-badge';
         badge.style.background = CLASS_COLORS[pos.label] || '#888';
-        badge.textContent = LABEL_SYMBOLS[pos.label] || '';
+        badge.innerHTML = LABEL_MARKS[pos.label] || '';
         badge.title = labelName(pos.label);
         sq.appendChild(badge);
       }
@@ -1384,7 +1384,7 @@ function renderCaption(pos) {
   const i = DATA.positions.indexOf(pos);
   const before = i > 0 ? DATA.positions[i - 1].display : null;
   const showEval = before && pos.display && !pos.pending && ['Mistake', 'Blunder', 'Miss', 'Inaccuracy', 'Brilliant', 'Great'].includes(pos.label);
-  html += '<div class="vm-eval">' + (showEval ? 'Eval ' + escapeHtml(before) + ' &rarr; ' + escapeHtml(pos.display) : '') + '</div>';
+  html += '<div class="vm-eval">' + (showEval ? 'Eval ' + escapeHtml(before) + ' to ' + escapeHtml(pos.display) : '') + '</div>';
   cap.innerHTML = html;
 }
 
@@ -1781,7 +1781,7 @@ function showPromotion(from, to) {
   box.innerHTML = ['q', 'r', 'b', 'n'].map((p) =>
     `<button data-p="${p}" title="${{ q: 'Queen', r: 'Rook', b: 'Bishop', n: 'Knight' }[p]}">` +
     `<img src="pieces/${pieceSet}/${color}${p.toUpperCase()}.svg" alt="${p}"></button>`).join('') +
-    '<button class="cancel" data-p="" title="Cancel (Esc)">✕</button>';
+    '<button class="cancel" data-p="" title="Cancel (Esc)" aria-label="Cancel">' + icon('x') + '</button>';
   for (const b of box.querySelectorAll('button')) {
     b.onclick = (e) => {
       e.stopPropagation();
@@ -1923,7 +1923,7 @@ function buildSummary() {
   html += '<tr class="sub-row"><td>ACPL</td>' + sides.map((c) => `<td>${DATA.summary[c].acpl}</td>`).join('') + '</tr>';
   for (const label of LABEL_ORDER) {
     const color = CLASS_COLORS[label];
-    html += `<tr><td><span class="sym" style="background:${color}">${LABEL_SYMBOLS[label]}</span>${labelName(label)}</td>` +
+    html += `<tr><td><span class="sym" style="background:${color}">${LABEL_MARKS[label]}</span>${labelName(label)}</td>` +
       sides.map((c) => {
         const n = (DATA.summary[c].counts || {})[label] || 0;
         return `<td style="color:${n ? color : 'var(--muted)'}">${n}</td>`;
@@ -1935,7 +1935,7 @@ function buildSummary() {
 function buildHeader() {
   if (DATA.demo) {
     $('headerInfo').innerHTML = '<strong>Demo board</strong> <span class="vs">· move both sides, Stockfish labels every move</span>' +
-      '<div class="demo-tools"><button class="btn small" id="btnDemoSetup">&#9998; Set up position</button>' +
+      '<div class="demo-tools"><button class="btn small" id="btnDemoSetup">' + icon('pencil') + 'Set up position</button>' +
       '<button class="btn small" id="btnDemoReset">Start position</button>' +
       '<button class="btn small" id="btnDemoFen" title="Copy the position as FEN">Copy FEN</button>' +
       '<button class="btn small" id="btnDemoPgn" title="Copy the moves as PGN">Copy PGN</button></div>';
@@ -2023,7 +2023,7 @@ setupMoving();
 
 // Sound on/off (top bar)
 function renderSoundButton() {
-  $('btnSound').innerHTML = soundsOn() ? '&#128266;' : '&#128263;';
+  $('btnSound').innerHTML = icon(soundsOn() ? 'volume-2' : 'volume-x');
   $('btnSound').title = soundsOn() ? 'Sounds on (click to mute)' : 'Sounds off (click to turn on)';
 }
 $('btnSound').onclick = () => { setSoundsOn(!soundsOn()); renderSoundButton(); if (soundsOn()) playSound('move'); };
@@ -2160,7 +2160,7 @@ function renderDemoCaption(cap, pos) {
   const i = positions.indexOf(pos);
   const before = i > 0 ? positions[i - 1].display : null;
   const marked = ['Mistake', 'Blunder', 'Miss', 'Inaccuracy', 'Great'].includes(pos.label);
-  const third = !pos.pending && marked && before ? 'Eval ' + escapeHtml(before) + ' &rarr; ' + escapeHtml(pos.display)
+  const third = !pos.pending && marked && before ? 'Eval ' + escapeHtml(before) + ' to ' + escapeHtml(pos.display)
     : (b.turn() === 'w' ? 'White' : 'Black') + ' to move';
   html += '<div class="alt">' + line + '</div><div class="vm-eval">' + third + '</div>';
   cap.innerHTML = html;
@@ -2183,7 +2183,7 @@ async function copyText(text, btn) {
     const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select();
     try { document.execCommand('copy'); } catch {} t.remove();
   }
-  const old = btn.textContent; btn.textContent = 'Copied ✓'; setTimeout(() => { btn.textContent = old; }, 1200);
+  const old = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = old; }, 1200);
 }
 
 // --- Position editor -------------------------------------------------------------
@@ -2226,7 +2226,7 @@ function renderSetup() {
   pal.innerHTML = ['w', 'b'].map((c) => ['K', 'Q', 'R', 'B', 'N', 'P'].map((p) =>
     `<button type="button" data-p="${c}${p}" title="${c === 'w' ? 'White' : 'Black'} ${{ K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight', P: 'pawn' }[p]}">` +
     `<img src="pieces/${pieceSet}/${c}${p}.svg" alt=""></button>`).join('')).join('') +
-    '<button type="button" data-p="x" title="Eraser" class="eraser">&#10005;</button>';
+    '<button type="button" data-p="x" title="Eraser" class="eraser" aria-label="Eraser">' + icon('eraser') + '</button>';
   pal.onclick = (e) => { const b = e.target.closest('button'); if (b) { setupPiece = b.dataset.p; renderSetup(); } };
   const place = (e, erase) => {
     const sq = e.target.closest('.sq'); if (!sq) return;
@@ -2326,7 +2326,7 @@ const play = setupPlay({
     $('viewer').hidden = true;
     $('play').hidden = false;
     $('btnNew').hidden = false;
-    $('btnNew').innerHTML = '&#8592; Back';
+    $('btnNew').innerHTML = icon('arrow-left') + 'Back';
     window.scrollTo(0, 0);
   },
   onAnalyse(pgn, flip) {
@@ -2407,4 +2407,12 @@ if (linkedGame && /^[a-z0-9]{8}$/.test(linkedGame)) {
   else askNameThenJoin(linkedGame);
 } else if (lastView === 'play') play.resume();
 else if (lastView !== 'setup') restoreLastReview();
+
+// Start page: what each mark means, and the example game beside the form
+$('marks').innerHTML = '<h3>What every move gets marked as</h3><ul>' + LABEL_ORDER.map((l) =>
+  `<li><span class="mark" style="background:${CLASS_COLORS[l]}">${LABEL_MARKS[l]}</span>${labelName(l)}</li>`).join('') + '</ul>';
+setupShowcase({
+  Chess, $, pieceSet, labelName, colors: CLASS_COLORS, still: reduceMotion(),
+  onReview: (pgn) => { if (!busy) startAnalysis(pgn, false); },
+});
 window.__appStarted = true;
