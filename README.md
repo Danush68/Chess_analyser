@@ -18,7 +18,7 @@
 - **Clocks** on the board and the time spent on every move (Chess.com and Lichess games)
 - **Try your own lines** — move pieces on the board and the engine evaluates them live
 - **Practise vs the computer** — 8 levels, hints, undo
-- **Play a friend** — online by sending a link (moves appear instantly, rematch, draw offers,
+- **Play a friend** — online by creating a game link or entering one to join (moves appear instantly, rematch, draw offers,
   reconnects after a refresh), or on the same device
   (games here never affect your Chess.com/Lichess rating)
 - **Phone view and PC view** — phones get an edge-to-edge board with the buttons at the bottom of the screen

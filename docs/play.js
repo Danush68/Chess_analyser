@@ -310,6 +310,25 @@ export function setupPlay(api) {
   const myName = () => (recall('playName') || recall('user-chesscom') || recall('user-lichess') || '').slice(0, 24);
   const gameLink = (room) => `${location.origin}${location.pathname}?game=${room}`;
 
+  // The game id in what a friend sent: the link, a message with the link in it, or just the id
+  function roomFromLink(text) {
+    const m = /[?&]game=([a-z0-9]{8})(?![a-z0-9])/i.exec(text) || /^\s*([a-z0-9]{8})\s*$/i.exec(text);
+    return m ? m[1].toLowerCase() : null;
+  }
+
+  function joinFromLink() {
+    const room = roomFromLink($('playLink').value);
+    if (!room) {
+      $('playOnlineError').textContent = $('playLink').value.trim()
+        ? "That doesn't look like a game link. It should look like " + gameLink('ab12cd34')
+        : 'Paste the link your friend sent you first.';
+      $('playLink').focus();
+      return;
+    }
+    $('playLink').value = '';
+    joinOnline(room);
+  }
+
   function setUrl(room) {
     const url = room ? `${location.pathname}?game=${room}` : location.pathname;
     try { history.replaceState(null, '', url); } catch { /* file:// etc. */ }
@@ -867,9 +886,10 @@ export function setupPlay(api) {
   function syncModeOptions() {
     const computer = $('playMode').value === 'computer';
     const onlineChosen = !computer && $('playWhere').value === 'online';
+    const joining = onlineChosen && $('playOnlineDo').value === 'join';
     const demoChosen = !computer && $('playWhere').value === 'demo';
     for (const id of ['playLevelRow', 'playLevel', 'playSpeedRow', 'playSpeed']) $(id).hidden = !computer;
-    for (const id of ['playColourRow', 'playColourSeg']) $(id).hidden = !computer && !onlineChosen;
+    for (const id of ['playColourRow', 'playColourSeg']) $(id).hidden = joining || (!computer && !onlineChosen);
     $('playWhereChoice').hidden = computer;
     // show which card / colour is picked
     for (const b of document.querySelectorAll('#playWhereChoice .choice')) {
@@ -882,8 +902,15 @@ export function setupPlay(api) {
       b.classList.toggle('on', on);
       b.setAttribute('aria-checked', on);
     }
+    $('playOnlineSeg').hidden = !onlineChosen;
+    for (const b of document.querySelectorAll('#playOnlineSeg button')) {
+      const on = b.dataset.do === $('playOnlineDo').value;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', on);
+    }
     for (const id of ['playNameRow', 'playName']) $(id).hidden = !onlineChosen;
-    $('btnPlayStart').textContent = onlineChosen ? 'Create game link' : demoChosen ? 'Open demo board' : 'Start game';
+    for (const id of ['playLinkRow', 'playLink']) $(id).hidden = !joining;
+    $('btnPlayStart').textContent = joining ? 'Join game' : onlineChosen ? 'Create game link' : demoChosen ? 'Open demo board' : 'Start game';
     $('btnPlayResume').classList.toggle('force-hidden', onlineChosen || demoChosen);
     $('playOnlineError').textContent = '';
     store('playWhere', $('playWhere').value);
@@ -913,6 +940,16 @@ export function setupPlay(api) {
   for (const b of document.querySelectorAll('#playColourSeg button')) {
     b.onclick = () => { $('playColour').value = b.dataset.colour; syncModeOptions(); };
   }
+  for (const b of document.querySelectorAll('#playOnlineSeg button')) {
+    b.onclick = () => {
+      $('playOnlineDo').value = b.dataset.do;
+      syncModeOptions();
+      // ready to paste (not on touch screens, where this would pop up the keyboard)
+      if (b.dataset.do === 'join' && matchMedia('(pointer: fine)').matches) $('playLink').focus();
+    };
+  }
+  $('playLink').oninput = () => { $('playOnlineError').textContent = ''; };
+  $('playLink').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); joinFromLink(); } };
   // speed can also be changed during a game
   $('playSpeedLive').onchange = () => {
     if (settings) { settings.speed = $('playSpeedLive').value; save(); }
@@ -923,7 +960,8 @@ export function setupPlay(api) {
   $('btnPlayStart').onclick = () => {
     if ($('playMode').value === 'friend' && $('playWhere').value === 'demo') { openDemo?.(); return; }
     const s = readSettings();
-    if (s.mode === 'online') createOnline($('playColour').value === 'random' ? 'random' : s.youWhite ? 'w' : 'b');
+    if (s.mode === 'online' && $('playOnlineDo').value === 'join') joinFromLink();
+    else if (s.mode === 'online') createOnline($('playColour').value === 'random' ? 'random' : s.youWhite ? 'w' : 'b');
     else start(s);
   };
   $('btnPlayResume').onclick = () => {

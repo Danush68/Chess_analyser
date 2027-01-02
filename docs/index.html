@@ -216,6 +216,10 @@
     .play-options { grid-template-columns: minmax(0, 1fr); gap: 4px; }
     .play-options > label.small { margin-top: 6px; }
   }
+  /* online: "Create a game link" / "Enter a link to join" */
+  #playOnlineSeg { grid-column: 1 / -1; display: flex; width: 100%; box-sizing: border-box; }
+  #playOnlineSeg[hidden] { display: none; }
+  #playOnlineSeg button { flex: 1; justify-content: center; }
   .seg .pc { width: 13px; height: 13px; border-radius: 3px; border: 1px solid #000; }
   .seg .pc.w { background: #f0f0f0; }
   .seg .pc.b { background: #1a1a1a; border-color: #777; }
@@ -961,7 +965,7 @@
         <div class="choice-cards" id="playWhereChoice" role="radiogroup" aria-label="Where is your friend?">
           <button type="button" class="choice" data-where="online" role="radio">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
-            <span class="t">Online</span><span class="s">Send your friend a link</span>
+            <span class="t">Online</span><span class="s">Create or join a game</span>
           </button>
           <button type="button" class="choice" data-where="local" role="radio">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
@@ -972,8 +976,19 @@
             <span class="t">Demo board</span><span class="s">Show openings, Stockfish helps</span>
           </button>
         </div>
+        <!-- online: start a new game, or join one with the link a friend sent -->
+        <select id="playOnlineDo" hidden>
+          <option value="create">Create a game link</option>
+          <option value="join">Enter a link to join</option>
+        </select>
+        <div class="seg" id="playOnlineSeg" role="radiogroup" aria-label="Create or join a game">
+          <button type="button" data-do="create" role="radio">Create a game link</button>
+          <button type="button" data-do="join" role="radio">Enter a link to join</button>
+        </div>
         <label class="small" for="playName" id="playNameRow">Your name</label>
         <input type="text" id="playName" maxlength="24" placeholder="Shown to your friend" autocomplete="nickname">
+        <label class="small" for="playLink" id="playLinkRow">Game link</label>
+        <input type="text" id="playLink" placeholder="Paste your friend's link" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go">
         <label class="small" for="playLevel" id="playLevelRow">Level</label>
         <select id="playLevel"></select>
         <label class="small" for="playColour" id="playColourRow">You play</label>
@@ -1001,7 +1016,7 @@
         <button class="btn primary" id="btnPlayStart">Start game</button>
         <button class="btn" id="btnPlayResume" hidden>Resume last game</button>
       </div>
-      <div class="net-error" id="playOnlineError"></div>
+      <div class="net-error" id="playOnlineError" role="alert"></div>
       <dialog class="join-dialog" id="joinDialog">
         <form method="dialog" id="joinForm">
           <h3>&#9822; You're invited to a game</h3>
