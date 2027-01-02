@@ -72,7 +72,7 @@ export function setupShowcase({ Chess, $, colors, labelName, pieceSet, still, on
   function caption() {
     const m = moves[at - 1];
     const [label, white, better] = at ? REVIEW[at - 1] : [null, 50];
-    $('showEval').style.transform = `scaleX(${white / 100})`;
+    $('showEval').style.transform = `scaleY(${white / 100})`;
     for (const el of [...marks, badge]) el.hidden = !at;
     if (!at) { $('showCaption').innerHTML = '<strong>Starting position</strong>'; return; }
     put(marks[0], m.from);

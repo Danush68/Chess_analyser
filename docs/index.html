@@ -320,8 +320,11 @@
   .show-badge span { position: absolute; top: -4%; right: -4%; width: 48%; height: 48%; border-radius: 50%; display: flex; align-items: center;
     justify-content: center; color: var(--ink); font-size: 12px; font-weight: 800; box-shadow: 0 1px 3px rgba(0, 0, 0, .5); }
   .show-badge .ico { stroke-width: 3; }
-  .show-eval { height: 8px; border-radius: 4px; background: #0a1610; overflow: hidden; margin-bottom: 8px; }
-  .show-eval div { height: 100%; background: var(--text); transform-origin: left; transition: transform .45s var(--ease); }
+  /* eval bar on the left of the board, White from the bottom, like in the review */
+  .show-wrap { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; }
+  .show-eval { border-radius: 3px; background: #1a1a1a; border: 1px solid #000; overflow: hidden; }
+  .show-eval div { height: 100%; background: #f5f5f5; transform-origin: bottom; transition: transform .45s var(--ease); }
+  .show-wrap ~ *, .show-names { margin-left: 24px; }
   .show-caption { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: 32px; font-size: 16px; }
   .show-caption .badge { padding: 2px 10px; border-radius: 6px; font-size: 13px; font-weight: 700; color: var(--ink); }
   .show-caption .better { color: var(--muted); font-size: 14px; }
@@ -1117,11 +1120,13 @@
   <!-- a famous game, reviewed: see showcase.js -->
   <figure class="show" aria-label="Example review: the Opera Game">
     <div class="show-names"><span class="cap-dot b"></span>Duke Karl and Count Isouard</div>
-    <div class="show-eval" aria-hidden="true"><div id="showEval"></div></div>
-    <div class="show-board" id="showBoard" aria-hidden="true"></div>
+    <div class="show-wrap" aria-hidden="true">
+      <div class="show-eval"><div id="showEval"></div></div>
+      <div class="show-board" id="showBoard"></div>
+    </div>
     <div class="show-names"><span class="cap-dot w"></span>Paul Morphy</div>
     <div class="show-caption" id="showCaption"></div>
-    <figcaption>The Opera Game, Paris 1858, with the marks this site gives it</figcaption>
+    <figcaption>The Opera Game, Paris 1858, reviewed by this site</figcaption>
     <div class="row">
       <button type="button" class="btn" id="btnShowPlay">Play</button>
       <button type="button" class="btn" id="btnShowReview">Open the full review</button>
