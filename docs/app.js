@@ -8,6 +8,7 @@ import { playSound, soundForSan, soundsOn, setSoundsOn } from './sounds.js';
 import { renderPlayerBar } from './captured.js';
 import { icon, LABEL_MARKS, END_MARKS } from './icons.js';
 import { setupShowcase } from './showcase.js';
+import { setupLabelChart } from './labels.js';
 import { hasSeat } from './online.js';
 import { openingOf, reasonName, loadHistory, renderStats } from './stats.js';
 
@@ -2472,5 +2473,10 @@ $('marks').innerHTML = '<h3>What every move gets marked as</h3><ul>' + LABEL_ORD
 setupShowcase({
   Chess, $, pieceSet, labelName, colors: CLASS_COLORS, still: reduceMotion(),
   onReview: (pgn) => { if (!busy) startAnalysis(pgn, false); },
+});
+setupLabelChart({
+  $, limits: EP_LIMITS, colors: CLASS_COLORS, marks: LABEL_MARKS, labelName,
+  rules: { greatGap: GREAT_GAP, missSetup: MISS_SETUP, missEdge: MISS_EDGE },
+  pawnsFor: (loss) => Math.log((0.5 + loss) / (0.5 - loss)) / 0.368208,   // winPercent() turned around
 });
 window.__appStarted = true;
