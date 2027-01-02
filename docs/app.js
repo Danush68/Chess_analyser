@@ -655,6 +655,7 @@ function smoothChange(panel, change, fadeTarget = null) {
 }
 
 function selectSource(src) {
+  parkGames();   // keep the loaded list for when you come back to this site
   source = src;
   for (const t of document.querySelectorAll('.site-switch .tab')) t.classList.toggle('active', t.dataset.src === src);
   highlightCard();
@@ -665,13 +666,41 @@ function selectSource(src) {
   $('srcPlay').classList.toggle('on', src === 'play');
   $('analysisOptions').classList.toggle('off', src === 'play');
   if (src === 'play' && play) play.refreshResume();
-  moreObserver.disconnect();
-  search = null;
-  $('games').innerHTML = '';
-  $('games').scrollTop = 0;
-  $('ratings').hidden = true;
   if (src !== 'play') $('username').value = recall('user-' + src);
   setStatus('');
+  unparkGames();
+}
+
+// Each site's loaded games, kept while another card or the other site is showing
+const parkedGames = {};   // chesscom / lichess -> search
+function parkGames() {
+  const list = $('games');
+  moreObserver.disconnect();
+  if (search) {
+    search.scrollTop = list.scrollTop;
+    search.parked = document.createDocumentFragment();
+    search.parked.append(...list.childNodes);
+    parkedGames[source] = search;
+  }
+  search = null;
+  list.innerHTML = '';
+  $('ratings').hidden = true;
+  $('listBar').hidden = true;
+}
+function unparkGames() {
+  const back = parkedGames[source];
+  if (!back) return;
+  delete parkedGames[source];
+  search = back;
+  $('games').appendChild(back.parked);
+  back.parked = null;
+  $('username').value = back.username;
+  showRatings(back.username, back.stats);
+  setStatus(PICK_GAME);
+  renderMoreButton();
+  renderTcTabs();
+  $('games').scrollTop = back.scrollTop;
+  fillFilteredList();
 }
 
 function escapeHtml(s) {
@@ -691,7 +720,8 @@ function showRatings(username, stats) {
   el.hidden = false;
 }
 
-let search = null;   // { pager, shown, loading } for the current username search
+let search = null;   // { pager, shown, loading, ... } for the current username search
+const PICK_GAME = 'Pick a game to analyse:';
 
 // Clock times: Chess.com and Lichess PGNs carry {[%clk 0:09:58.1]} after each move
 function parseClocks(pgn) {
@@ -770,11 +800,11 @@ function ratingOf(color, atEnd) {
   return atEnd ? { elo: String(after), diff: d } : { elo: String(after - d), diff: null };
 }
 
-function gameRow(g, site) {
+function gameRow(g, site, tc = 'all') {
   const btn = document.createElement('button');
   btn.className = 'game-row';
   btn.dataset.tc = (g.timeClass || '').toLowerCase();
-  if (search?.tc && search.tc !== 'all' && btn.dataset.tc !== search.tc) btn.hidden = true;
+  if (tc !== 'all' && btn.dataset.tc !== tc) btn.hidden = true;
   const opp = escapeHtml(g.opponent) + (g.oppRating ? ` <span class="muted">(${escapeHtml(g.oppRating)})</span>` : '');
   btn.innerHTML =
     `<span class="muted">${escapeHtml(g.date)}</span>` +
@@ -836,14 +866,17 @@ async function loadMoreGames() {
   renderMoreButton();
   try {
     const games = await current.pager.next(GAME_LIST_LIMIT);
-    if (current !== search) return;   // a new search started meanwhile
-    for (const g of games) $('loadMore').before(gameRow(g, current.pager.site));
+    // you may have switched to another card meanwhile: then add them to the list kept for later
+    const list = current === search ? $('games') : current.parked;
+    if (!list) return;   // a new search started meanwhile
+    for (const g of games) list.querySelector('#loadMore').before(gameRow(g, current.pager.site, current.tc));
     current.shown += games.length;
     for (const g of games) current.tcSeen.add((g.timeClass || '').toLowerCase());
   } catch (err) {
     if (current === search) setStatus(err.message, true);
   } finally {
-    if (current === search) { current.loading = false; renderMoreButton(); renderTcTabs(); fillFilteredList(); }
+    current.loading = false;
+    if (current === search) { renderMoreButton(); renderTcTabs(); fillFilteredList(); }
   }
 }
 
@@ -952,8 +985,8 @@ async function loadGames(e) {
     const stats = await pager.stats;
     showRatings(username, stats);
     if (!games.length) { setStatus('No games found for that user.', true); return; }
-    setStatus('Pick a game to analyse:');
-    search = { pager, shown: games.length, loading: false, statsTotal: stats.total || 0,
+    setStatus(PICK_GAME);
+    search = { username, stats, pager, shown: games.length, loading: false, statsTotal: stats.total || 0,
                statsList: stats.list || [], tc: 'all', tcSeen: new Set(games.map((g) => (g.timeClass || '').toLowerCase())) };
     renderTcTabs();
     smoothChange($('setup'), () => {
