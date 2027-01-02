@@ -21,6 +21,8 @@ const range = ([from, to]) => `<span class="loss">${num(from)}${to > from ? ' to
 // shows what the site really uses. `pawnsFor(loss)`: that loss from an equal position, in pawns.
 export function setupLabelChart({ $, limits, rules, colors, marks, labelName, pawnsFor }) {
   const ours = {
+    Brilliant: `A sacrifice that loses ${num(rules.brilliantMax)} or less, when you weren't winning anyway (${num(rules.wonAnyway)} or more)`,
+    Tricky: `A sacrifice that loses ${num(rules.brilliantMax)} to ${num(rules.trickyMax)}, when the best move wasn't one`,
     Great: `Top move, not a recapture, and the second best loses ${num(rules.greatGap)} or more`,
     Best: 'Stockfish\'s top move',
     Miss: `A Mistake or Blunder right after the opponent lost ${num(rules.missSetup)} or more, when you stood at ${num(rules.missEdge)} or better`,
@@ -33,11 +35,9 @@ export function setupLabelChart({ $, limits, rules, colors, marks, labelName, pa
     from = to;
   }
   const row = (l) => {
-    const mark = colors[l]
-      ? `<span class="mark" style="background:${colors[l]}">${marks[l]}</span>`
-      : '<span class="mark none"></span>';
+    const mark = `<span class="mark" style="background:${colors[l]}">${marks[l]}</span>`;
     return `<tr><th scope="row"><span class="name">${mark}${labelName(l)}</span></th>` +
-      `<td>${ours[l] || '<span class="muted">Not used</span>'}</td>` +
+      `<td>${ours[l]}</td>` +
       `<td>${CHESSCOM_LOSS[l] ? range(CHESSCOM_LOSS[l]) : CHESSCOM_TEXT[l]}</td></tr>`;
   };
   const rows = (list) => list.map(row).join('');

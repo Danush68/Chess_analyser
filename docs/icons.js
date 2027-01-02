@@ -4,7 +4,7 @@ export const icon = (name) => `<svg class="ico" aria-hidden="true"><use href="#i
 
 // What the small round badge of each kind of move shows
 export const LABEL_MARKS = {
-  Great: '!', Book: icon('book-open'), Best: icon('star'), Excellent: icon('check-check'), Good: icon('check'),
+  Brilliant: '!!', Tricky: '!?', Great: '!', Book: icon('book-open'), Best: icon('star'), Excellent: icon('check-check'), Good: icon('check'),
   Inaccuracy: '?!', Mistake: '?', Miss: icon('x'), Blunder: '??',
 };
 

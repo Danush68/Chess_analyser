@@ -17,9 +17,9 @@ const REVIEW = [
   ['Book', 53], ['Book', 54], ['Book', 53], ['Book', 58], ['Book', 58], ['Book', 62], ['Book', 63],
   ['Inaccuracy', 71, 'Nd7'], ['Best', 71], ['Best', 72], ['Good', 66, 'Qb3'], ['Mistake', 81, 'Qf6'],
   ['Best', 79], ['Inaccuracy', 85, 'Bc5'], ['Inaccuracy', 75, 'Qxb7'], ['Best', 76], ['Best', 78],
-  ['Mistake', 92, 'Qc7'], ['Great', 92], ['Good', 95, 'Qb4+'], ['Best', 96], ['Good', 98, 'Kd8'],
+  ['Mistake', 92, 'Qc7'], ['Brilliant', 92], ['Good', 95, 'Qb4+'], ['Best', 96], ['Good', 98, 'Kd8'],
   ['Great', 98], ['Excellent', 98, 'Qc5'], ['Best', 98], ['Best', 98], ['Great', 98], ['Good', 98, 'Qb4'],
-  ['Best', 88], ['Best', 98], ['Great', 98], ['Best', 98], ['Great', 100],
+  ['Best', 88], ['Best', 98], ['Brilliant', 98], ['Best', 98], ['Great', 100],
 ];
 const FIRST_SHOWN = 14;     // the page opens in the middle of the game, where it gets interesting
 const STEP_MS = 1500;
