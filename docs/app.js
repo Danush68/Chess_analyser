@@ -1217,6 +1217,7 @@ function showReview(data, flip, view = null) {
 }
 
 function backToSetup() {
+  setFullScreen(false);
   if (document.body.classList.contains('video-mode')) setVideoMode(false);
   $('viewer').hidden = true;
   $('play').hidden = true;
@@ -2363,6 +2364,7 @@ const play = setupPlay({
     window.scrollTo(0, 0);
   },
   onAnalyse(pgn, flip) {
+    setFullScreen(false);
     $('play').hidden = true;
     $('setup').hidden = false;
     $('hero').hidden = false;
@@ -2370,6 +2372,31 @@ const play = setupPlay({
     startAnalysis(pgn, flip);
   },
 });
+
+// Full screen on phones: only the board, the players and their clocks (see index.html's styles).
+// Safari on iPhones can't hide its own bars for a web page, so there the page fills what is left,
+// and a tip says how to get rid of the bars: open the site from the Home Screen.
+const fullTipNeeded = () => /iPhone|iPod/.test(navigator.userAgent) && !document.documentElement.requestFullscreen &&
+  !navigator.standalone && recall('fullTipSeen') !== '1';
+
+function setFullScreen(on) {
+  const root = document.documentElement;
+  if (root.classList.contains('full') === on) return;
+  root.classList.toggle('full', on);
+  if (on) {
+    play.toLive();   // the buttons to step through a game being played are hidden
+    $('fullTip').hidden = !fullTipNeeded();
+    root.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});   // refused: the page still fills the window
+  } else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  window.dispatchEvent(new Event('viewmode'));
+}
+$('btnFull').onclick = () => setFullScreen(true);
+$('btnFullExit').onclick = () => setFullScreen(false);
+$('btnFullPrev').onclick = () => navStep(-1);
+$('btnFullNext').onclick = () => navStep(1);
+$('btnFullTip').onclick = () => { store('fullTipSeen', '1'); $('fullTip').hidden = true; };
+// left with the phone's own back button or gesture
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) setFullScreen(false); });
 
 selectSource(recall('activeView') === 'play' ? 'play' : (recall('lastSite') || 'chesscom'));
 
