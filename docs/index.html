@@ -848,16 +848,18 @@
   html.phone .app { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; }
   html.phone .board-col { gap: 0; align-items: center; }
   html.phone .player-bar, html.phone .player-bar.with-eval { width: 100%; max-width: none; height: 28px; margin: 0; padding: 0 12px; }
-  html.phone .board-wrap { flex-direction: column; gap: 0; }
+  html.phone .board-wrap { gap: 4px; }
   html.phone .board { width: calc(var(--sq) * 8); height: calc(var(--sq) * 8); border: 0; border-radius: 0; box-shadow: none; }
   html.phone .draw-layer { inset: 0; width: 100%; height: 100%; }
   html.phone .promo { inset: 0; }
   html.phone .board-holder { -webkit-touch-callout: none; }
-  /* the eval bar lies flat above the board, White from the left */
-  html.phone .eval-bar { width: 100%; height: 16px; border: 0; border-radius: 0; }
-  html.phone .eval-fill { top: 0 !important; bottom: 0 !important; height: 100% !important; width: var(--white, 50%); transition-property: width; }
-  html.phone .eval-label { top: 0 !important; bottom: 0 !important; padding: 0 8px; font-size: 11px; line-height: 16px; text-align: right; }
-  html.phone .eval-label.white-ahead { text-align: left; }
+  /* review: a slim eval bar left of the board, like on a PC (18px + 4px gap = --eval-w, taken off the board) */
+  html.phone #viewer {
+    --eval-w: 22px;
+    --sq: min(calc((100vw - var(--eval-w)) / 8), max(calc(100vw * 0.82 / 8), calc((var(--vh100) - 246px) / 8)));
+  }
+  html.phone .eval-bar { flex: none; width: 18px; height: calc(var(--sq) * 8); border: 0; border-radius: 0 3px 3px 0; }
+  html.phone .player-bar.with-eval { width: calc(var(--sq) * 8 + var(--eval-w)); padding: 0 8px 0 calc(var(--eval-w) + 4px); }
   html.phone .side-panel { width: 100%; padding: 0 12px; gap: 6px; }
   html.phone .draw-hint, html.phone #btnVideo { display: none; }
   /* the moves are one line you can swipe; the move shown stays in the middle */
@@ -890,6 +892,7 @@
 
   /* phone held sideways: board on the left, everything else scrolls on the right */
   html.phone.landscape { --sq: calc((var(--vh100) - 66px) / 8); --bar-h: 56px; }
+  html.phone.landscape #viewer { --sq: calc((var(--vh100) - 50px) / 8); }
   html.phone.landscape #viewer, html.phone.landscape #play { margin: 0; padding: 0; }
   html.phone.landscape .hero-cards { grid-template-columns: repeat(4, 1fr); }
   html.phone.landscape body:has(#viewer:not([hidden])), html.phone.landscape body:has(#play:not([hidden])) {
@@ -906,7 +909,9 @@
   html.phone.landscape #viewer, html.phone.landscape #viewer > .app,
   html.phone.landscape #play, html.phone.landscape #play > .app { display: contents; }
   html.phone.landscape .board-col { grid-area: 1 / 1 / 3 / 2; padding: 2px 0 0 4px; }
-  html.phone.landscape .player-bar, html.phone.landscape .player-bar.with-eval { height: 24px; width: calc(var(--sq) * 8); padding: 0 4px; }
+  html.phone.landscape .player-bar { height: 24px; width: calc(var(--sq) * 8); padding: 0 4px; }
+  html.phone.landscape .player-bar.with-eval { width: calc(var(--sq) * 8 + var(--eval-w)); padding-left: calc(var(--eval-w) + 4px); }
+  html.phone.landscape .eval-bar { border-radius: 3px; }
   html.phone.landscape .side-panel { grid-area: 2 / 2; min-height: 0; overflow-y: auto; }
   html.phone.landscape .side-panel > * { flex: none; }
   html.phone.landscape #viewer .controls, html.phone.landscape #play:not(.over) .play-buttons {

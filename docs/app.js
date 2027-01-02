@@ -1377,7 +1377,6 @@ function renderEval(pos) {
   const whitePct = Math.max(2, Math.min(98, 50 + 50 * Math.tanh(pos.cp / 350)));
   const fill = $('evalFill');
   fill.style.height = whitePct + '%';
-  fill.style.setProperty('--white', whitePct + '%');   // the phone view's bar is horizontal
   // White's share grows from White's end of the bar
   fill.style.top = FLIP ? '0' : 'auto';
   fill.style.bottom = FLIP ? 'auto' : '0';
@@ -1388,7 +1387,6 @@ function renderEval(pos) {
   const lbl = $('evalLabel');
   lbl.style.top = atBottom ? 'auto' : '2px';
   lbl.style.bottom = atBottom ? '2px' : 'auto';
-  lbl.classList.toggle('white-ahead', whiteAhead);
   lbl.style.color = whiteAhead ? '#333' : '#f5f5f5';
   const m = /Mate in (-?\d+)/.exec(pos.display);
   lbl.textContent = pos.display === 'Checkmate' ? '#' : m ? 'M' + Math.abs(m[1]) : Math.abs(pos.cp / 100).toFixed(1);
