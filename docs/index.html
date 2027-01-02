@@ -707,6 +707,37 @@
   .progress > div { height: 100%; width: 0; background: var(--accent); transition: width 0.15s; }
   footer { color: var(--muted); font-size: 12px; text-align: center; padding: 8px 0 0; }
   footer a { color: var(--muted); }
+  .chart-open { display: block; margin: 4px auto 0; padding: 8px 12px; background: none; border: 0; color: var(--muted); font: inherit; cursor: pointer; }
+  .chart-open:hover { color: var(--text); text-decoration: underline; }
+  /* the move label chart behind it */
+  .label-chart { background: var(--panel); color: var(--text); border: 1px solid var(--panel-light); border-radius: 10px; padding: 0;
+    width: min(720px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; overscroll-behavior: contain; }
+  .label-chart::backdrop { background: rgba(0,0,0,.6); }
+  .label-chart header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 12px 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .label-chart h3 { margin: 0; font-size: 22px; }
+  .label-chart h4 { font: 600 16px var(--display); margin: 20px 0 8px; }
+  .label-chart .body { padding: 16px 20px 20px; font-size: 14px; line-height: 1.45; }
+  .label-chart p { margin: 0 0 12px; color: var(--muted); max-width: 65ch; }
+  .label-chart p:last-child { margin: 0; }
+  .label-chart a { color: var(--text); }
+  .label-chart table { width: 100%; border-collapse: collapse; }
+  .label-chart th, .label-chart td { text-align: left; vertical-align: top; padding: 8px 12px 8px 0; font-weight: 400; border-bottom: 1px solid var(--line); }
+  .label-chart td { width: 37%; padding-top: 11px; }
+  .label-chart thead th { color: var(--muted); }
+  .label-chart tbody + tbody tr:first-child > th { padding-top: 24px; }
+  .label-chart tbody + tbody tr:first-child > td { padding-top: 27px; }
+  .label-chart .name { display: flex; align-items: center; gap: 10px; min-height: 26px; font-weight: 600; }
+  .label-chart .loss { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .label-chart .pawns { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 24px; font-variant-numeric: tabular-nums; }
+  @media (max-width: 520px) {
+    .label-chart .body { padding: 14px 14px 18px; font-size: 13px; }
+    .label-chart header { padding-left: 14px; }
+    .label-chart .name { gap: 6px; }
+    .label-chart .mark { width: 22px; height: 22px; font-size: 11px; }
+    .label-chart th, .label-chart td { padding-right: 8px; }
+    .label-chart td { width: 34%; }
+  }
   [hidden] { display: none !important; }
   @media (max-width: 700px) {
     body { padding: 12px; }
@@ -1352,7 +1383,15 @@
     pieces from <a href="https://github.com/lichess-org/lila">Lichess</a> (<a href="pieces/LICENSES.md">credits</a>) ·
     icons from <a href="https://lucide.dev">Lucide</a> ·
     <a href="https://github.com/Danush68/Chess_analyser">source code</a>
+    <button type="button" class="chart-open" id="btnLabelChart">Move label chart</button>
   </footer>
+  <dialog class="label-chart" id="labelChart" aria-labelledby="labelChartTitle">
+    <header>
+      <h3 id="labelChartTitle">How moves get their label</h3>
+      <button type="button" class="icon-btn" id="btnLabelChartClose" aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </header>
+    <div class="body" id="labelChartBody"></div>
+  </dialog>
 </div>
 
 <script type="module" src="app.js"></script>

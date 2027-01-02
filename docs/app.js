@@ -8,6 +8,8 @@ import { playSound, soundForSan, soundsOn, setSoundsOn } from './sounds.js';
 import { renderPlayerBar } from './captured.js';
 import { icon, LABEL_MARKS, END_MARKS } from './icons.js';
 import { setupShowcase } from './showcase.js';
+import { setupLabelChart } from './labels.js';
+import { isSacrifice } from './sacrifice.js';
 import { hasSeat } from './online.js';
 import { openingOf, reasonName, loadHistory, renderStats } from './stats.js';
 
@@ -19,13 +21,13 @@ const GAME_LIST_LIMIT = 20;   // games fetched per page ("Load more" gets the ne
 // ---------------------------------------------------------------------------
 
 // Move labels, in the order they're listed in the summary
-const LABEL_ORDER = ['Great', 'Book', 'Best', 'Excellent', 'Good', 'Inaccuracy', 'Mistake', 'Miss', 'Blunder'];
+const LABEL_ORDER = ['Brilliant', 'Great', 'Book', 'Best', 'Excellent', 'Good', 'Tricky', 'Inaccuracy', 'Mistake', 'Miss', 'Blunder'];
 // What people see. 'Excellent' stays the internal name (saved reviews use it), but it reads
 // as better than 'Best', so it's shown as 'Very good': Best > Very good > Good.
 const LABEL_NAMES = { Excellent: 'Very good' };
 const labelName = (l) => LABEL_NAMES[l] || l;
 const CLASS_COLORS = {
-  Great: '#7ab8f5', Book: '#d6b083', Best: '#a5d65f', Excellent: '#5fd3b8', Good: '#a9cfe6',
+  Brilliant: '#45e0ee', Tricky: '#cbaaff', Great: '#7ab8f5', Book: '#d6b083', Best: '#a5d65f', Excellent: '#5fd3b8', Good: '#a9cfe6',
   Inaccuracy: '#f6d64f', Mistake: '#ffa64d', Miss: '#ff94b4', Blunder: '#ff7a6e',
 };
 const MATE_SCORE = 100000;
@@ -34,7 +36,11 @@ const EVAL_CAP = 1000; // evals capped at +/-10 pawns; mates would wreck average
 // Expected-points cut-offs, as published by Chess.com: how much of a point
 // (1 = sure win, 0.5 = even, 0 = sure loss) a move gives away.
 const EP_LIMITS = [[0.02, 'Excellent'], [0.05, 'Good'], [0.10, 'Inaccuracy'], [0.20, 'Mistake'], [Infinity, 'Blunder']];
+const BRILLIANT_MAX = 0.02;  // a sacrifice that is the best move or very nearly
+const TRICKY_MAX = 0.10;     // a sacrifice that is still a Good move or an Inaccuracy
 const GREAT_GAP = 0.15;   // "only move": the 2nd-best move would lose at least this much
+const GREAT_FLOOR = 0.30; // no Great, Brilliant or Tricky when still clearly losing after the move
+const WON_ANYWAY = 0.90;  // no Brilliant or Tricky when this well off without the move
 const MISS_SETUP = 0.10;  // opponent's previous move gave away at least this much...
 const MISS_EDGE = 0.60;   // ...and left you clearly better (60%+ expected points)
 
@@ -59,10 +65,18 @@ function labelMove(parent, child, info) {
   } else if (parent.bm && info.uci === parent.bm) {
     label = 'Best';
     // Great = the only good move: everything else would have cost a lot
-    if (parent.second != null && !info.recapture && after >= 0.3 &&
+    if (parent.second != null && !info.recapture && after >= GREAT_FLOOR &&
         before - expectedPoints(parent.second, info.moverWhite) >= GREAT_GAP) label = 'Great';
   } else {
     label = EP_LIMITS.find(([limit]) => loss <= limit)[1];
+  }
+  // Brilliant and Tricky = a sacrifice, in a game that isn't decided already
+  const without = parent.bm === info.uci && parent.second != null
+    ? expectedPoints(parent.second, info.moverWhite) : before;
+  if (!info.inBook && loss <= TRICKY_MAX && after >= GREAT_FLOOR && without < WON_ANYWAY &&
+      isSacrifice(parent.fen, info.uci)) {
+    if (loss <= BRILLIANT_MAX) label = 'Brilliant';
+    else if (!info.recapture && parent.bm && !isSacrifice(parent.fen, parent.bm)) label = 'Tricky';
   }
   // Miss = the opponent just went wrong, you were clearly better, and you let it slip
   if ((label === 'Mistake' || label === 'Blunder') && info.prevLoss >= MISS_SETUP && before >= MISS_EDGE) {
@@ -1011,7 +1025,7 @@ function analysePastedPgn() {
 
 // Finished analyses are kept on this device, so opening the same game again is instant
 const CACHE_MAX = 15;
-const ANALYSIS_VERSION = 2;   // bump when labels/accuracy rules change, so old cached results are redone
+const ANALYSIS_VERSION = 3;   // bump when labels/accuracy rules change, so old cached results are redone
 function cacheKey(pgn, depth) {
   let moves = pgn;
   try {
@@ -1415,7 +1429,7 @@ function renderCaption(pos) {
   // video mode shows how the eval moved on a marked move
   const i = DATA.positions.indexOf(pos);
   const before = i > 0 ? DATA.positions[i - 1].display : null;
-  const showEval = before && pos.display && !pos.pending && ['Mistake', 'Blunder', 'Miss', 'Inaccuracy', 'Brilliant', 'Great'].includes(pos.label);
+  const showEval = before && pos.display && !pos.pending && ['Mistake', 'Blunder', 'Miss', 'Inaccuracy', 'Brilliant', 'Great', 'Tricky'].includes(pos.label);
   html += '<div class="vm-eval">' + (showEval ? 'Eval ' + escapeHtml(before) + ' to ' + escapeHtml(pos.display) : '') + '</div>';
   cap.innerHTML = html;
 }
@@ -2191,7 +2205,7 @@ function renderDemoCaption(cap, pos) {
   // video mode: how the eval moved on a marked move
   const i = positions.indexOf(pos);
   const before = i > 0 ? positions[i - 1].display : null;
-  const marked = ['Mistake', 'Blunder', 'Miss', 'Inaccuracy', 'Great'].includes(pos.label);
+  const marked = ['Mistake', 'Blunder', 'Miss', 'Inaccuracy', 'Brilliant', 'Great', 'Tricky'].includes(pos.label);
   const third = !pos.pending && marked && before ? 'Eval ' + escapeHtml(before) + ' to ' + escapeHtml(pos.display)
     : (b.turn() === 'w' ? 'White' : 'Black') + ' to move';
   html += '<div class="alt">' + line + '</div><div class="vm-eval">' + third + '</div>';
@@ -2472,5 +2486,10 @@ $('marks').innerHTML = '<h3>What every move gets marked as</h3><ul>' + LABEL_ORD
 setupShowcase({
   Chess, $, pieceSet, labelName, colors: CLASS_COLORS, still: reduceMotion(),
   onReview: (pgn) => { if (!busy) startAnalysis(pgn, false); },
+});
+setupLabelChart({
+  $, limits: EP_LIMITS, colors: CLASS_COLORS, marks: LABEL_MARKS, labelName,
+  rules: { brilliantMax: BRILLIANT_MAX, trickyMax: TRICKY_MAX, wonAnyway: WON_ANYWAY, greatGap: GREAT_GAP, missSetup: MISS_SETUP, missEdge: MISS_EDGE },
+  pawnsFor: (loss) => Math.log((0.5 + loss) / (0.5 - loss)) / 0.368208,   // winPercent() turned around
 });
 window.__appStarted = true;
